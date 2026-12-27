@@ -184,16 +184,18 @@ func GetReposForAffiliations(user, affiliations string) ([]Repo, error) {
 
 	cachedRepos, loadErr := LoadReposFromCacheForAffiliations(user, normalized)
 	if loadErr == nil && len(cachedRepos) > 0 {
-		execFn := ExecCommand
-		limit := parseRepoLimit()
-		// Always rehydrate cache in background on startup for instant UI responsiveness
-		go func(u, aff string, parsedAff []string, run execFunc, repoLimit int) {
-			ctx, cancel := context.WithTimeout(context.Background(), DefaultContextTimeout)
-			defer cancel()
-			if repos, err := fetchReposForValidated(ctx, u, parsedAff, run, repoLimit); err == nil {
-				_ = SaveReposToCacheForAffiliations(u, aff, repos)
-			}
-		}(user, normalized, parsed, execFn, limit)
+		if cacheUser, userErr := resolveCacheUser(user); userErr == nil {
+			execFn := ExecCommand
+			limit := parseRepoLimit()
+			// Always rehydrate cache in background on startup for instant UI responsiveness
+			go func(u, saveUser, aff string, parsedAff []string, run execFunc, repoLimit int) {
+				ctx, cancel := context.WithTimeout(context.Background(), DefaultContextTimeout)
+				defer cancel()
+				if repos, err := fetchReposForValidated(ctx, u, parsedAff, run, repoLimit); err == nil {
+					_ = SaveReposToCacheForAffiliations(saveUser, aff, repos)
+				}
+			}(user, cacheUser, normalized, parsed, execFn, limit)
+		}
 		return cachedRepos, nil
 	}
 

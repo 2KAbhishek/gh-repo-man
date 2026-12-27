@@ -145,6 +145,9 @@ gh repo-man --dir ~/workspace/projects
 - Use arrow keys to navigate through repositories
 - Press `Tab` or `Shift+Tab` to select multiple repositories
 - Press `Ctrl+o` to toggle between `owner` and `all` repositories (when browsing your own repos)
+- Press `Ctrl+s` to cycle sort order (`updated`, `stars`, `name`, `created`, `forks`, `issues`, `size`, `language`)
+- Press `Ctrl+l` to cycle primary language filter (from available repositories)
+- Press `Ctrl+x` to cycle repository type filter (`all`, `private`, `forked`, `archived`, `template`)
 - Press `Ctrl+r` to refresh the repository list live from GitHub
 - Press `Enter` to clone selected repositories
 - View repository details in the preview pane
