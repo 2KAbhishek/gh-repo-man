@@ -182,9 +182,9 @@ func GetReposForAffiliations(user, affiliations string) ([]Repo, error) {
 		return forceFetchReposForAffiliations(user, parsed, normalized)
 	}
 
-	cachedRepos, loadErr := LoadReposFromCacheForAffiliations(user, normalized)
-	if loadErr == nil && len(cachedRepos) > 0 {
-		if cacheUser, userErr := resolveCacheUser(user); userErr == nil {
+	if cacheUser, userErr := resolveCacheUser(user); userErr == nil {
+		cachedRepos, loadErr := LoadReposFromCacheForAffiliations(cacheUser, normalized)
+		if loadErr == nil && len(cachedRepos) > 0 {
 			execFn := ExecCommand
 			limit := parseRepoLimit()
 			// Always rehydrate cache in background on startup for instant UI responsiveness
@@ -195,8 +195,8 @@ func GetReposForAffiliations(user, affiliations string) ([]Repo, error) {
 					_ = SaveReposToCacheForAffiliations(saveUser, aff, repos)
 				}
 			}(user, cacheUser, normalized, parsed, execFn, limit)
+			return cachedRepos, nil
 		}
-		return cachedRepos, nil
 	}
 
 	return forceFetchReposForAffiliations(user, parsed, normalized)
@@ -243,7 +243,7 @@ func fetchReposForValidated(ctx context.Context, user string, parsed []string, e
 		return fetchReposGraphQL(ctx, parsed, execFn, limit)
 	}
 
-	return fetchReposCLI(ctx, user, execFn)
+	return fetchReposCLI(ctx, user, execFn, limit)
 }
 
 func runGhCommandWithContext(ctx context.Context, execFn execFunc, args ...string) ([]byte, error) {
@@ -290,8 +290,8 @@ func runGhCommandWithContext(ctx context.Context, execFn execFunc, args ...strin
 	}
 }
 
-func fetchReposCLI(ctx context.Context, user string, execFn execFunc) ([]Repo, error) {
-	out, err := runGhCommandWithContext(ctx, execFn, buildRepoListArgs(user)...)
+func fetchReposCLI(ctx context.Context, user string, execFn execFunc, limit int) ([]Repo, error) {
+	out, err := runGhCommandWithContext(ctx, execFn, buildRepoListArgs(user, limit)...)
 	if err != nil {
 		if exitError, ok := err.(*exec.ExitError); ok {
 			return nil, fmt.Errorf("failed to fetch repositories for %s: %s", GetUserContext(user), string(exitError.Stderr))
@@ -468,9 +468,9 @@ func GetReadme(repoFullName string) (string, error) {
 }
 
 // buildRepoListArgs builds command arguments for fetching repositories
-func buildRepoListArgs(user string) []string {
-	repoLimit := config.Performance.RepoLimit
-	if repoLimit == "" {
+func buildRepoListArgs(user string, limit int) []string {
+	repoLimit := strconv.Itoa(limit)
+	if limit <= 0 {
 		repoLimit = DefaultRepoLimit
 	}
 	args := []string{"repo", "list", "--limit", repoLimit, "--json", JSONFields}

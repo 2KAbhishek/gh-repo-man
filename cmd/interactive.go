@@ -60,7 +60,8 @@ func createInteractiveStateFile(state InteractiveState) (string, error) {
 	return name, nil
 }
 
-func readInteractiveState(path string, fallback InteractiveState) InteractiveState {
+// ReadInteractiveState loads session state from JSON, falling back to legacy plain-text affiliations.
+func ReadInteractiveState(path string, fallback InteractiveState) InteractiveState {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fallback
@@ -166,18 +167,20 @@ func formatFilterLabel(value, emptyLabel string) string {
 	return value
 }
 
-// BuildInteractiveHeader returns the fzf header displaying active state and toggle shortcuts.
+// BuildInteractiveHeader returns a compact fzf header with active state first and Ctrl shown once.
 func BuildInteractiveHeader(user string, state InteractiveState) string {
-	parts := []string{"Ctrl+r: refresh"}
+	var stateParts []string
+	keys := []string{"s:sort", "l:lang", "x:type", "r:reload"}
 	if user == "" {
-		parts = append(parts, fmt.Sprintf("Ctrl+o: scope [%s]", formatScopeLabel(state.Affiliations)))
+		stateParts = append(stateParts, formatScopeLabel(state.Affiliations))
+		keys = append([]string{"o:scope"}, keys...)
 	}
-	parts = append(parts,
-		fmt.Sprintf("Ctrl+s: sort [%s]", formatFilterLabel(state.SortBy, labelUpdated)),
-		fmt.Sprintf("Ctrl+l: lang [%s]", formatFilterLabel(state.Language, labelAll)),
-		fmt.Sprintf("Ctrl+x: type [%s]", formatFilterLabel(state.RepoType, labelAll)),
+	stateParts = append(stateParts,
+		formatFilterLabel(state.SortBy, labelUpdated),
+		"l:"+formatFilterLabel(state.Language, labelAll),
+		"t:"+formatFilterLabel(state.RepoType, labelAll),
 	)
-	return strings.Join(parts, " | ")
+	return strings.Join(stateParts, " · ") + " | Ctrl: " + strings.Join(keys, " ")
 }
 
 func cycleInteractiveState(user, field string, state InteractiveState) (InteractiveState, error) {

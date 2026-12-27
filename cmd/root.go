@@ -113,6 +113,9 @@ var ListCmd = &cobra.Command{
 				user:         targetUser,
 				affiliations: nextState.Affiliations,
 				stateFile:    listStateFile,
+				sortBy:       nextState.SortBy,
+				language:     nextState.Language,
+				repoType:     nextState.RepoType,
 			})
 			fmt.Printf("reload(%s)+change-header(%s)", reloadCmd, BuildInteractiveHeader(targetUser, nextState))
 			return nil
@@ -181,7 +184,7 @@ func resolveInteractiveState(stateFile, flagAffiliations string) InteractiveStat
 		RepoType:     RepoType,
 	}
 	if stateFile != "" {
-		return readInteractiveState(stateFile, fallback)
+		return ReadInteractiveState(stateFile, fallback)
 	}
 	return fallback
 }
@@ -337,7 +340,7 @@ func runMain(command *cobra.Command) error {
 
 	finalState := initialState
 	if stateFile != "" {
-		finalState = readInteractiveState(stateFile, initialState)
+		finalState = ReadInteractiveState(stateFile, initialState)
 	}
 
 	oldRefresh := RefreshCache
@@ -405,6 +408,9 @@ type reloadOptions struct {
 	user         string
 	affiliations string
 	stateFile    string
+	sortBy       string
+	language     string
+	repoType     string
 	refresh      bool
 	cycleField   string
 	cycleAction  string
@@ -414,6 +420,9 @@ func BuildReloadCommand(user string) string {
 	return buildReloadCommandWithOptions(reloadOptions{
 		user:         user,
 		affiliations: Affiliations,
+		sortBy:       SortBy,
+		language:     LanguageFilter,
+		repoType:     RepoType,
 	})
 }
 
@@ -434,14 +443,14 @@ func buildReloadCommandWithOptions(opts reloadOptions) string {
 		if opts.affiliations != "" && opts.affiliations != DefaultAffiliations {
 			parts = append(parts, "--affiliations", opts.affiliations)
 		}
-		if RepoType != "" {
-			parts = append(parts, "--type", quoteArgIfNeeded(RepoType))
+		if opts.repoType != "" {
+			parts = append(parts, "--type", quoteArgIfNeeded(opts.repoType))
 		}
-		if LanguageFilter != "" {
-			parts = append(parts, "--language", quoteArgIfNeeded(LanguageFilter))
+		if opts.language != "" {
+			parts = append(parts, "--language", quoteArgIfNeeded(opts.language))
 		}
-		if SortBy != "" {
-			parts = append(parts, "--sort", quoteArgIfNeeded(SortBy))
+		if opts.sortBy != "" {
+			parts = append(parts, "--sort", quoteArgIfNeeded(opts.sortBy))
 		}
 	}
 	if opts.refresh {
@@ -505,7 +514,8 @@ type keyCycleBinding struct {
 	field string
 }
 
-func buildInteractiveBindings(user, stateFile string, state InteractiveState, useTransform bool) []string {
+// BuildInteractiveBindings returns fzf --bind arguments for interactive scope, sort, language, and type toggles.
+func BuildInteractiveBindings(user, stateFile string, state InteractiveState, useTransform bool) []string {
 	var bindings []keyCycleBinding
 	if user == "" {
 		bindings = append(bindings, keyCycleBinding{key: "ctrl-o", field: CycleFieldScope})
@@ -542,6 +552,9 @@ func runFzfSelection(repoNames []string, user string, state InteractiveState, st
 		user:         user,
 		affiliations: state.Affiliations,
 		stateFile:    stateFile,
+		sortBy:       state.SortBy,
+		language:     state.Language,
+		repoType:     state.RepoType,
 		refresh:      stateFile != "",
 	})
 	header := BuildFzfHeader(user, state.Affiliations)
@@ -556,7 +569,7 @@ func runFzfSelection(repoNames []string, user string, state InteractiveState, st
 	}
 
 	if stateFile != "" {
-		fzfArgs = append(fzfArgs, buildInteractiveBindings(user, stateFile, state, supportsFzfTransform())...)
+		fzfArgs = append(fzfArgs, BuildInteractiveBindings(user, stateFile, state, supportsFzfTransform())...)
 	}
 
 	fzfCmd := exec.Command("fzf", fzfArgs...)

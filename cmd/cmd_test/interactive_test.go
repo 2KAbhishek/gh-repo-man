@@ -88,13 +88,13 @@ func TestExtractAndNextLanguage(t *testing.T) {
 func TestBuildInteractiveHeader(t *testing.T) {
 	state := cmd.InteractiveState{Affiliations: "owner", SortBy: "updated", Language: "", RepoType: ""}
 	got := cmd.BuildInteractiveHeader("", state)
-	want := "Ctrl+r: refresh | Ctrl+o: scope [owner] | Ctrl+s: sort [updated] | Ctrl+l: lang [all] | Ctrl+x: type [all]"
+	want := "owner · updated · l:all · t:all | Ctrl: o:scope s:sort l:lang x:type r:reload"
 	if got != want {
 		t.Errorf("BuildInteractiveHeader(current) = %q, want %q", got, want)
 	}
 
 	other := cmd.BuildInteractiveHeader("torvalds", cmd.InteractiveState{SortBy: "stars", Language: "C", RepoType: "private"})
-	wantOther := "Ctrl+r: refresh | Ctrl+s: sort [stars] | Ctrl+l: lang [C] | Ctrl+x: type [private]"
+	wantOther := "stars · l:C · t:private | Ctrl: s:sort l:lang x:type r:reload"
 	if other != wantOther {
 		t.Errorf("BuildInteractiveHeader(other) = %q, want %q", other, wantOther)
 	}
@@ -133,8 +133,8 @@ func TestListCmdCycleActions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cycle sort failed: %v", err)
 	}
-	if !strings.Contains(out, "sort [stars]") {
-		t.Errorf("expected sort [stars] in header action, got: %q", out)
+	if !strings.Contains(out, "owner · stars · l:all · t:all") {
+		t.Errorf("expected updated sort state in header action, got: %q", out)
 	}
 	if strings.Contains(out, "--sort ") || strings.Contains(out, "--type ") || strings.Contains(out, "--language ") {
 		t.Errorf("reload command should rely solely on --state-file, got: %q", out)
@@ -148,8 +148,8 @@ func TestListCmdCycleActions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cycle type failed: %v", err)
 	}
-	if !strings.Contains(out, "type [private]") {
-		t.Errorf("expected type [private] in header action, got: %q", out)
+	if !strings.Contains(out, "t:private") {
+		t.Errorf("expected t:private in header action, got: %q", out)
 	}
 
 	// Cycle language (respects active private type filter -> only Go, not Python)
@@ -160,8 +160,8 @@ func TestListCmdCycleActions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cycle language failed: %v", err)
 	}
-	if !strings.Contains(out, "lang [Go]") {
-		t.Errorf("expected lang [Go] in header action, got: %q", out)
+	if !strings.Contains(out, "l:Go") {
+		t.Errorf("expected l:Go in header action, got: %q", out)
 	}
 
 	// Next language wraps back to all since only Go matches private
@@ -172,8 +172,8 @@ func TestListCmdCycleActions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second cycle language failed: %v", err)
 	}
-	if !strings.Contains(out, "lang [all]") {
-		t.Errorf("expected lang [all] after wrap, got: %q", out)
+	if !strings.Contains(out, "l:all") {
+		t.Errorf("expected l:all after wrap, got: %q", out)
 	}
 
 	// Reject cycling scope when --user is set
@@ -196,5 +196,154 @@ func TestListCmdCycleActions(t *testing.T) {
 	}
 	if final.Affiliations != "owner" || final.SortBy != "stars" || final.RepoType != "private" || final.Language != "" {
 		t.Errorf("unexpected final state: %+v", final)
+	}
+}
+
+func TestBuildInteractiveBindings(t *testing.T) {
+	state := cmd.InteractiveState{Affiliations: "owner", SortBy: "updated"}
+
+	t.Run("authenticated user with transform", func(t *testing.T) {
+		args := cmd.BuildInteractiveBindings("", "/tmp/state.json", state, true)
+		joined := strings.Join(args, " ")
+		for _, want := range []string{"ctrl-o:transform(", "ctrl-s:transform(", "ctrl-l:transform(", "ctrl-x:transform(", "--cycle-action scope", "--cycle-action sort", "--cycle-action language", "--cycle-action type"} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("expected %q in bindings, got: %s", want, joined)
+			}
+		}
+	})
+
+	t.Run("other user omits ctrl-o and uses reload fallback", func(t *testing.T) {
+		args := cmd.BuildInteractiveBindings("torvalds", "/tmp/state.json", state, false)
+		joined := strings.Join(args, " ")
+		if strings.Contains(joined, "ctrl-o:") {
+			t.Errorf("expected ctrl-o to be omitted for other user, got: %s", joined)
+		}
+		for _, want := range []string{"ctrl-s:reload(", "ctrl-l:reload(", "ctrl-x:reload(", "--cycle sort", "--cycle language", "--cycle type"} {
+			if !strings.Contains(joined, want) {
+				t.Errorf("expected %q in bindings, got: %s", want, joined)
+			}
+		}
+	})
+}
+
+func TestReadInteractiveStateCompatibility(t *testing.T) {
+	tmpDir := t.TempDir()
+	fallback := cmd.InteractiveState{Affiliations: "owner", SortBy: "updated", Language: "Go", RepoType: "private"}
+
+	t.Run("valid JSON", func(t *testing.T) {
+		path := filepath.Join(tmpDir, "valid.json")
+		if err := os.WriteFile(path, []byte(`{"affiliations":"all","sort_by":"stars","language":"Rust","repo_type":"forked"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := cmd.ReadInteractiveState(path, fallback)
+		want := cmd.InteractiveState{Affiliations: "all", SortBy: "stars", Language: "Rust", RepoType: "forked"}
+		if got != want {
+			t.Errorf("got %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("legacy plain-text affiliation", func(t *testing.T) {
+		path := filepath.Join(tmpDir, "legacy.txt")
+		if err := os.WriteFile(path, []byte("all"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := cmd.ReadInteractiveState(path, fallback)
+		want := fallback
+		want.Affiliations = "all"
+		if got != want {
+			t.Errorf("got %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("corrupt JSON falls back", func(t *testing.T) {
+		path := filepath.Join(tmpDir, "corrupt.json")
+		if err := os.WriteFile(path, []byte("{not-valid"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := cmd.ReadInteractiveState(path, fallback)
+		if got != fallback {
+			t.Errorf("got %+v, want %+v", got, fallback)
+		}
+	})
+
+	t.Run("missing file falls back", func(t *testing.T) {
+		got := cmd.ReadInteractiveState(filepath.Join(tmpDir, "missing.json"), fallback)
+		if got != fallback {
+			t.Errorf("got %+v, want %+v", got, fallback)
+		}
+	})
+}
+
+func TestListCmdCycleFallback(t *testing.T) {
+	ts := setupMockTest(t)
+	defer ts.cleanup()
+
+	if err := cmd.SaveReposToCacheForAffiliations("", "owner", []cmd.Repo{
+		{Name: "low", Owner: cmd.Owner{Login: "user"}, StargazerCount: 1, IsPrivate: false},
+		{Name: "high", Owner: cmd.Owner{Login: "user"}, StargazerCount: 50, IsPrivate: true},
+	}); err != nil {
+		t.Fatalf("failed to seed owner cache: %v", err)
+	}
+
+	stateFile := filepath.Join(t.TempDir(), "state.json")
+	initData, _ := json.Marshal(cmd.InteractiveState{Affiliations: "owner", SortBy: "updated"})
+	if err := os.WriteFile(stateFile, initData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() {
+		_ = cmd.ListCmd.Flags().Set("cycle", "")
+		_ = cmd.ListCmd.Flags().Set("state-file", "")
+	}()
+
+	// --cycle sort sorts by stars (high before low) and persists state
+	out, err := captureStdout(t, func() error {
+		cmd.ListCmd.Root().SetArgs([]string{"list", "--state-file", stateFile, "--cycle", "sort"})
+		return cmd.ListCmd.Root().Execute()
+	})
+	if err != nil {
+		t.Fatalf("list --cycle sort failed: %v", err)
+	}
+	lines := strings.Fields(out)
+	if len(lines) != 2 || lines[0] != "high" || lines[1] != "low" {
+		t.Errorf("expected [high low], got: %v", lines)
+	}
+
+	// --cycle type filters to private only (high)
+	out, err = captureStdout(t, func() error {
+		cmd.ListCmd.Root().SetArgs([]string{"list", "--state-file", stateFile, "--cycle", "type"})
+		return cmd.ListCmd.Root().Execute()
+	})
+	if err != nil {
+		t.Fatalf("list --cycle type failed: %v", err)
+	}
+	if strings.TrimSpace(out) != "high" {
+		t.Errorf("expected only 'high', got: %q", out)
+	}
+
+	got := cmd.ReadInteractiveState(stateFile, cmd.InteractiveState{})
+	if got.SortBy != "stars" || got.RepoType != "private" {
+		t.Errorf("expected persisted sort=stars, type=private, got: %+v", got)
+	}
+}
+
+func TestListCmdCycleActionWithoutStateFile(t *testing.T) {
+	ts := setupMockTest(t)
+	defer ts.cleanup()
+
+	defer func() {
+		_ = cmd.ListCmd.Flags().Set("cycle-action", "")
+		_ = cmd.ListCmd.Flags().Set("sort", "")
+	}()
+
+	out, err := captureStdout(t, func() error {
+		cmd.ListCmd.Root().SetArgs([]string{"list", "--sort", "updated", "--cycle-action", "sort"})
+		return cmd.ListCmd.Root().Execute()
+	})
+	if err != nil {
+		t.Fatalf("list --cycle-action without state-file failed: %v", err)
+	}
+	if !strings.Contains(out, "--sort stars") {
+		t.Errorf("expected emitted reload command to contain '--sort stars', got: %q", out)
 	}
 }
