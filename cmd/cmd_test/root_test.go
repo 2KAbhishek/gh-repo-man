@@ -324,7 +324,7 @@ func TestListCmdToggleAction(t *testing.T) {
 	if !strings.Contains(string(stateData), `"affiliations":"all"`) {
 		t.Errorf("expected state file to toggle to 'all', got %q", string(stateData))
 	}
-	if !strings.Contains(output, "reload(") || !strings.Contains(output, "change-header(") || !strings.Contains(output, "[all]") {
+	if !strings.Contains(output, "reload(") || !strings.Contains(output, "change-header(all · ") {
 		t.Errorf("unexpected toggle-action output: %q", output)
 	}
 	if strings.Contains(output, "--refresh") {
