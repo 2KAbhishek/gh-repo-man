@@ -183,6 +183,32 @@ func BuildInteractiveHeader(user string, state InteractiveState) string {
 	return strings.Join(stateParts, " · ") + " | Ctrl: " + strings.Join(keys, " ")
 }
 
+func loadReposForCycle(user, affiliations string) ([]Repo, error) {
+	repos, err := LoadReposFromCacheForAffiliations(user, affiliations)
+	if err == nil && len(repos) > 0 {
+		return repos, nil
+	}
+	oldRefresh := RefreshCache
+	RefreshCache = false
+	repos, err = GetReposForAffiliations(user, affiliations)
+	RefreshCache = oldRefresh
+	return repos, err
+}
+
+func resetLanguageIfEmpty(user string, state InteractiveState) (InteractiveState, error) {
+	if state.Language == "" {
+		return state, nil
+	}
+	repos, err := loadReposForCycle(user, state.Affiliations)
+	if err != nil {
+		return state, err
+	}
+	if len(FilterRepositories(repos, state.RepoType, state.Language)) == 0 {
+		state.Language = ""
+	}
+	return state, nil
+}
+
 func cycleInteractiveState(user, field string, state InteractiveState) (InteractiveState, error) {
 	next := state
 	switch strings.ToLower(strings.TrimSpace(field)) {
@@ -191,20 +217,16 @@ func cycleInteractiveState(user, field string, state InteractiveState) (Interact
 			return state, fmt.Errorf("scope toggle is only supported for the authenticated user, not %s", GetUserContext(user))
 		}
 		next.Affiliations = ToggleAffiliations(state.Affiliations)
+		return resetLanguageIfEmpty(user, next)
 	case CycleFieldSort:
 		next.SortBy = NextSort(state.SortBy)
 	case CycleFieldType:
 		next.RepoType = NextRepoType(state.RepoType)
+		return resetLanguageIfEmpty(user, next)
 	case CycleFieldLanguage:
-		repos, err := LoadReposFromCacheForAffiliations(user, state.Affiliations)
-		if err != nil || len(repos) == 0 {
-			oldRefresh := RefreshCache
-			RefreshCache = false
-			repos, err = GetReposForAffiliations(user, state.Affiliations)
-			RefreshCache = oldRefresh
-			if err != nil {
-				return state, err
-			}
+		repos, err := loadReposForCycle(user, state.Affiliations)
+		if err != nil {
+			return state, err
 		}
 		filteredByType := FilterRepositories(repos, state.RepoType, "")
 		next.Language = NextLanguage(filteredByType, state.Language)

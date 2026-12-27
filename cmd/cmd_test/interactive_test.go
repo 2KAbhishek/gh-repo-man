@@ -347,3 +347,71 @@ func TestListCmdCycleActionWithoutStateFile(t *testing.T) {
 		t.Errorf("expected emitted reload command to contain '--sort stars', got: %q", out)
 	}
 }
+
+func TestLanguageResetOnTypeAndScopeChange(t *testing.T) {
+	ts := setupMockTest(t)
+	defer ts.cleanup()
+
+	if err := cmd.SaveReposToCacheForAffiliations("", "owner", []cmd.Repo{
+		{Name: "go-priv", Owner: cmd.Owner{Login: "user"}, PrimaryLanguage: cmd.Language{Name: "Go"}, IsPrivate: true},
+		{Name: "ts-pub", Owner: cmd.Owner{Login: "user"}, PrimaryLanguage: cmd.Language{Name: "TypeScript"}, IsPrivate: false},
+	}); err != nil {
+		t.Fatalf("failed to seed owner cache: %v", err)
+	}
+	if err := cmd.SaveReposToCacheForAffiliations("", "all", []cmd.Repo{
+		{Name: "go-priv", Owner: cmd.Owner{Login: "user"}, PrimaryLanguage: cmd.Language{Name: "Go"}, IsPrivate: true},
+		{Name: "md-org", Owner: cmd.Owner{Login: "org"}, PrimaryLanguage: cmd.Language{Name: "Markdown"}, IsPrivate: false},
+	}); err != nil {
+		t.Fatalf("failed to seed all cache: %v", err)
+	}
+
+	defer func() {
+		_ = cmd.ListCmd.Flags().Set("cycle-action", "")
+		_ = cmd.ListCmd.Flags().Set("state-file", "")
+	}()
+
+	runCycle := func(initial cmd.InteractiveState, field string) cmd.InteractiveState {
+		t.Helper()
+		sf := filepath.Join(t.TempDir(), "state.json")
+		data, _ := json.Marshal(initial)
+		if err := os.WriteFile(sf, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := captureStdout(t, func() error {
+			cmd.ListCmd.Root().SetArgs([]string{"list", "--state-file", sf, "--cycle-action", field})
+			return cmd.ListCmd.Root().Execute()
+		})
+		if err != nil {
+			t.Fatalf("cycle-action %s failed: %v", field, err)
+		}
+		return cmd.ReadInteractiveState(sf, initial)
+	}
+
+	t.Run("keeps language when matching repos exist on type change", func(t *testing.T) {
+		got := runCycle(cmd.InteractiveState{Affiliations: "owner", SortBy: "updated", Language: "Go"}, "type")
+		if got.RepoType != "private" || got.Language != "Go" {
+			t.Errorf("expected type=private and language=Go kept, got %+v", got)
+		}
+	})
+
+	t.Run("resets language when no matching repos exist on type change", func(t *testing.T) {
+		got := runCycle(cmd.InteractiveState{Affiliations: "owner", SortBy: "updated", Language: "TypeScript"}, "type")
+		if got.RepoType != "private" || got.Language != "" {
+			t.Errorf("expected type=private and language reset to empty, got %+v", got)
+		}
+	})
+
+	t.Run("keeps language when matching repos exist on scope change", func(t *testing.T) {
+		got := runCycle(cmd.InteractiveState{Affiliations: "all", SortBy: "updated", Language: "Go"}, "scope")
+		if got.Affiliations != "owner" || got.Language != "Go" {
+			t.Errorf("expected scope=owner and language=Go kept, got %+v", got)
+		}
+	})
+
+	t.Run("resets language when no matching repos exist on scope change", func(t *testing.T) {
+		got := runCycle(cmd.InteractiveState{Affiliations: "all", SortBy: "updated", Language: "Markdown"}, "scope")
+		if got.Affiliations != "owner" || got.Language != "" {
+			t.Errorf("expected scope=owner and language reset to empty, got %+v", got)
+		}
+	})
+}
