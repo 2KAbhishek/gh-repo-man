@@ -203,3 +203,48 @@ func TestGetCachedCurrentUsername(t *testing.T) {
 		t.Errorf("GetCachedCurrentUsername() second call = %q, want 'testuser'", cachedUsername)
 	}
 }
+
+func TestReposCachingAffiliationsIsolation(t *testing.T) {
+	env := setupTempHome(t)
+	defer env.cleanup()
+
+	ownerRepos := []cmd.Repo{{Name: "owned-repo", Owner: cmd.Owner{Login: "testuser"}}}
+	allRepos := []cmd.Repo{
+		{Name: "owned-repo", Owner: cmd.Owner{Login: "testuser"}},
+		{Name: "collab-repo", Owner: cmd.Owner{Login: "org"}},
+	}
+
+	if err := cmd.SaveReposToCacheForAffiliations("testuser", "owner", ownerRepos); err != nil {
+		t.Fatalf("SaveReposToCacheForAffiliations(owner) failed: %v", err)
+	}
+	if err := cmd.SaveReposToCacheForAffiliations("testuser", "all", allRepos); err != nil {
+		t.Fatalf("SaveReposToCacheForAffiliations(all) failed: %v", err)
+	}
+
+	cacheDir, err := cmd.GetCacheDir()
+	if err != nil {
+		t.Fatalf("GetCacheDir() failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "testuser_repos.json")); err != nil {
+		t.Errorf("expected owner cache file testuser_repos.json to exist: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "testuser_all_repos.json")); err != nil {
+		t.Errorf("expected all cache file testuser_all_repos.json to exist: %v", err)
+	}
+
+	loadedOwner, err := cmd.LoadReposFromCacheForAffiliations("testuser", "owner")
+	if err != nil {
+		t.Fatalf("LoadReposFromCacheForAffiliations(owner) failed: %v", err)
+	}
+	if len(loadedOwner) != 1 || loadedOwner[0].Name != "owned-repo" {
+		t.Errorf("unexpected owner repos: %+v", loadedOwner)
+	}
+
+	loadedAll, err := cmd.LoadReposFromCacheForAffiliations("testuser", "all")
+	if err != nil {
+		t.Fatalf("LoadReposFromCacheForAffiliations(all) failed: %v", err)
+	}
+	if len(loadedAll) != 2 || loadedAll[1].FullName() != "org/collab-repo" {
+		t.Errorf("unexpected all repos: %+v", loadedAll)
+	}
+}

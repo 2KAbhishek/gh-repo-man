@@ -43,13 +43,19 @@ type Repo struct {
 }
 
 const (
-	JSONFields            = "name,description,url,stargazerCount,forkCount,watchers,issues,owner,createdAt,updatedAt,diskUsage,homepageUrl,isFork,isArchived,isPrivate,isTemplate,repositoryTopics,primaryLanguage"
-	DefaultRepoLimit      = "1000"
-	MaxUsernameLength     = 39
-	MinUsernameLength     = 1
-	MaxConcurrentClones   = 3
-	CloneTimeoutMinutes   = 10
-	DefaultContextTimeout = 5 * time.Minute
+	JSONFields                    = "name,description,url,stargazerCount,forkCount,watchers,issues,owner,createdAt,updatedAt,diskUsage,homepageUrl,isFork,isArchived,isPrivate,isTemplate,repositoryTopics,primaryLanguage"
+	DefaultRepoLimit              = "1000"
+	DefaultAffiliations           = AffiliationOwner
+	AffiliationOwner              = "owner"
+	AffiliationCollaborator       = "collaborator"
+	AffiliationOrganizationMember = "organization_member"
+	AffiliationAll                = "all"
+	GraphQLPageSize               = 100
+	MaxUsernameLength             = 39
+	MinUsernameLength             = 1
+	MaxConcurrentClones           = 3
+	CloneTimeoutMinutes           = 10
+	DefaultContextTimeout         = 5 * time.Minute
 )
 
 var usernameRegex = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9\-_]*[a-zA-Z0-9])?$`)
@@ -61,4 +67,12 @@ func (r *Repo) TopicNames() []string {
 		names[i] = topic.Name
 	}
 	return names
+}
+
+// FullName returns owner/name when owner login is set, otherwise name
+func (r *Repo) FullName() string {
+	if r.Owner.Login != "" {
+		return r.Owner.Login + "/" + r.Name
+	}
+	return r.Name
 }

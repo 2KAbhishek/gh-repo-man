@@ -89,14 +89,15 @@ gh-repo-man [flags]
 ### Flags
 
 ```
-  -c, --config string     Path to configuration file
-  -d, --dir string        Directory where repositories will be cloned (overrides config)
-  -h, --help              Help for repo-man
-  -l, --language string   Filter by primary language
-  -r, --refresh           Force refresh repositories from GitHub, bypassing cache
-  -s, --sort string       Sort repositories by (created, forks, issues, language, name, pushed, size, stars, updated)
-  -t, --type string       Filter by repository type (archived, forked, private, template)
-  -u, --user string       Browse repositories for a specific user
+  -a, --affiliations string   Filter by repository affiliations (owner, collaborator, organization_member, or all)
+  -c, --config string         Path to configuration file
+  -d, --dir string            Directory where repositories will be cloned (overrides config)
+  -h, --help                  Help for repo-man
+  -l, --language string       Filter by primary language
+  -r, --refresh               Force refresh repositories from GitHub, bypassing cache
+  -s, --sort string           Sort repositories by (created, forks, issues, language, name, pushed, size, stars, updated)
+  -t, --type string           Filter by repository type (archived, forked, private, template)
+  -u, --user string           Browse repositories for a specific user
 ```
 
 ### Examples
@@ -107,6 +108,15 @@ gh repo-man
 
 # Browse your own repositories (standalone)
 gh-repo-man
+
+# Browse all repositories (owned, collaborator, and organization member)
+gh repo-man --affiliations all
+
+# Browse collaborator repositories only
+gh repo-man -a collaborator
+
+# Browse owned and collaborator repositories
+gh repo-man -a owner,collaborator
 
 # Browse another user's repositories
 gh repo-man --user torvalds
@@ -134,9 +144,12 @@ gh repo-man --dir ~/workspace/projects
 
 - Use arrow keys to navigate through repositories
 - Press `Tab` or `Shift+Tab` to select multiple repositories
+- Press `Ctrl+o` to toggle between `owner` and `all` repositories (when browsing your own repos)
 - Press `Ctrl+r` to refresh the repository list live from GitHub
 - Press `Enter` to clone selected repositories
 - View repository details in the preview pane
+
+> Note: When browsing collaborator or organization repositories, entries are displayed as `owner/name` to avoid name collisions. Keep `per_user_dir: true` (the default) so identically named repositories clone into separate subdirectories.
 
 ## 🏗️ What's Next
 

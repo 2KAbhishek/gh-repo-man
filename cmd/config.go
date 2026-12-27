@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -15,11 +16,12 @@ type IconConfig struct {
 }
 
 type ReposConfig struct {
-	ProjectsDir string `yaml:"projects_dir"`
-	PerUserDir  bool   `yaml:"per_user_dir"`
-	SortBy      string `yaml:"sort_by"`
-	RepoType    string `yaml:"repo_type"`
-	Language    string `yaml:"language"`
+	ProjectsDir  string `yaml:"projects_dir"`
+	PerUserDir   bool   `yaml:"per_user_dir"`
+	SortBy       string `yaml:"sort_by"`
+	RepoType     string `yaml:"repo_type"`
+	Language     string `yaml:"language"`
+	Affiliations string `yaml:"affiliations"`
 }
 
 type UIConfig struct {
@@ -116,11 +118,12 @@ func GetProjectsDirForUser(username string) (string, error) {
 func getDefaultConfig() Config {
 	return Config{
 		Repos: ReposConfig{
-			ProjectsDir: "~/Projects",
-			PerUserDir:  true,
-			SortBy:      "updated",
-			RepoType:    "",
-			Language:    "",
+			ProjectsDir:  "~/Projects",
+			PerUserDir:   true,
+			SortBy:       "updated",
+			RepoType:     "",
+			Language:     "",
+			Affiliations: DefaultAffiliations,
 		},
 		UI: UIConfig{
 			ShowReadmeInPreview: false,
@@ -169,6 +172,9 @@ func applyDefaults(cfg Config) Config {
 
 	if cfg.Repos.ProjectsDir == "" {
 		cfg.Repos.ProjectsDir = defaults.Repos.ProjectsDir
+	}
+	if cfg.Repos.Affiliations == "" {
+		cfg.Repos.Affiliations = defaults.Repos.Affiliations
 	}
 	if cfg.Performance.RepoLimit == "" {
 		cfg.Performance.RepoLimit = defaults.Performance.RepoLimit
@@ -231,6 +237,90 @@ func validateConfig(cfg Config) error {
 	if _, err := expandPath(cfg.Repos.ProjectsDir); err != nil {
 		return fmt.Errorf("invalid repos.projects_dir: %w", err)
 	}
+	if _, err := ParseAffiliations(cfg.Repos.Affiliations); err != nil {
+		return fmt.Errorf("invalid repos.affiliations: %w", err)
+	}
 
 	return nil
+}
+
+// ParseAffiliations parses, validates, deduplicates, and sorts affiliation values.
+// Supports "owner", "collaborator", "organization_member", and shorthand "all".
+func ParseAffiliations(raw string) ([]string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return []string{AffiliationOwner}, nil
+	}
+
+	seen := make(map[string]struct{}, 3)
+	for _, part := range strings.Split(trimmed, ",") {
+		token := strings.ToLower(strings.TrimSpace(part))
+		if token == "" {
+			continue
+		}
+		switch token {
+		case AffiliationAll:
+			seen[AffiliationOwner] = struct{}{}
+			seen[AffiliationCollaborator] = struct{}{}
+			seen[AffiliationOrganizationMember] = struct{}{}
+		case AffiliationOwner, AffiliationCollaborator, AffiliationOrganizationMember:
+			seen[token] = struct{}{}
+		default:
+			return nil, fmt.Errorf("unsupported affiliation %q (supported: %s, %s, %s, %s)",
+				token, AffiliationOwner, AffiliationCollaborator, AffiliationOrganizationMember, AffiliationAll)
+		}
+	}
+
+	if len(seen) == 0 {
+		return nil, fmt.Errorf("affiliations cannot be empty")
+	}
+
+	result := make([]string, 0, len(seen))
+	for k := range seen {
+		result = append(result, k)
+	}
+	sort.Strings(result)
+	return result, nil
+}
+
+// IncludesNonOwnerAffiliation reports whether parsed affiliations include collaborator or organization_member.
+func IncludesNonOwnerAffiliation(affiliations []string) bool {
+	for _, aff := range affiliations {
+		if aff != AffiliationOwner {
+			return true
+		}
+	}
+	return false
+}
+
+func formatAffiliations(affiliations []string, sep string) string {
+	if len(affiliations) == 0 || (len(affiliations) == 1 && affiliations[0] == AffiliationOwner) {
+		return AffiliationOwner
+	}
+	if len(affiliations) == 3 {
+		return AffiliationAll
+	}
+	return strings.Join(affiliations, sep)
+}
+
+// FormatAffiliationsKey returns a stable key suitable for cache filenames and headers.
+func FormatAffiliationsKey(affiliations []string) string {
+	return formatAffiliations(affiliations, "-")
+}
+
+// FormatAffiliationsFlag returns a stable CLI/state-file value for affiliations.
+func FormatAffiliationsFlag(affiliations []string) string {
+	return formatAffiliations(affiliations, ",")
+}
+
+// ToggleAffiliations implements the 2-state interactive toggle between owner and all.
+func ToggleAffiliations(current string) string {
+	parsed, err := ParseAffiliations(current)
+	if err != nil {
+		return AffiliationOwner
+	}
+	if !IncludesNonOwnerAffiliation(parsed) {
+		return AffiliationAll
+	}
+	return AffiliationOwner
 }

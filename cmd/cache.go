@@ -69,22 +69,41 @@ func IsCacheValid(filePath string, ttl time.Duration) bool {
 	return time.Since(info.ModTime()) < ttl
 }
 
+func buildReposCacheFilename(actualUser, affiliations string) string {
+	parsed, err := ParseAffiliations(affiliations)
+	if err != nil || !IncludesNonOwnerAffiliation(parsed) {
+		return fmt.Sprintf("%s_repos.json", actualUser)
+	}
+	return fmt.Sprintf("%s_%s_repos.json", actualUser, FormatAffiliationsKey(parsed))
+}
+
+func resolveCacheUser(user string) (string, error) {
+	if user != "" {
+		return user, nil
+	}
+	cachedUser, err := GetCachedCurrentUsername()
+	if err != nil {
+		return "", fmt.Errorf("failed to get current username: %w", err)
+	}
+	return cachedUser, nil
+}
+
 func LoadReposFromCache(user string) ([]Repo, error) {
+	return LoadReposFromCacheForAffiliations(user, AffiliationOwner)
+}
+
+func LoadReposFromCacheForAffiliations(user, affiliations string) ([]Repo, error) {
 	cacheDir, err := GetCacheDir()
 	if err != nil {
 		return nil, err
 	}
 
-	actualUser := user
-	if user == "" {
-		cachedUser, err := GetCachedCurrentUsername()
-		if err != nil {
-			return nil, fmt.Errorf("failed to get current username: %w", err)
-		}
-		actualUser = cachedUser
+	actualUser, err := resolveCacheUser(user)
+	if err != nil {
+		return nil, err
 	}
 
-	filename := fmt.Sprintf("%s_repos.json", actualUser)
+	filename := buildReposCacheFilename(actualUser, affiliations)
 	filePath := filepath.Join(cacheDir, filename)
 	data, err := os.ReadFile(filePath)
 	if err != nil {
@@ -129,21 +148,21 @@ func atomicWriteFile(filePath string, data []byte) error {
 }
 
 func SaveReposToCache(user string, repos []Repo) error {
+	return SaveReposToCacheForAffiliations(user, AffiliationOwner, repos)
+}
+
+func SaveReposToCacheForAffiliations(user, affiliations string, repos []Repo) error {
 	cacheDir, err := GetCacheDir()
 	if err != nil {
 		return err
 	}
 
-	actualUser := user
-	if user == "" {
-		currentUser, err := GetCachedCurrentUsername()
-		if err != nil {
-			return fmt.Errorf("failed to get current username: %w", err)
-		}
-		actualUser = currentUser
+	actualUser, err := resolveCacheUser(user)
+	if err != nil {
+		return err
 	}
 
-	filename := fmt.Sprintf("%s_repos.json", actualUser)
+	filename := buildReposCacheFilename(actualUser, affiliations)
 	filePath := filepath.Join(cacheDir, filename)
 	data, err := json.MarshalIndent(repos, "", "  ")
 	if err != nil {

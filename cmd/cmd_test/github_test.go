@@ -430,3 +430,43 @@ func TestFetchReposLoadingMessage(t *testing.T) {
 		t.Errorf("expected stderr to contain %q, got: %q", expected, buf.String())
 	}
 }
+
+func TestGetReposForAffiliations(t *testing.T) {
+	ts := setupMockTest(t)
+	defer ts.cleanup()
+
+	t.Run("fetches paginated GraphQL repos with topics and nullable language", func(t *testing.T) {
+		repos, err := cmd.GetReposForAffiliations("", "all")
+		if err != nil {
+			t.Fatalf("GetReposForAffiliations(\"\", \"all\") returned error: %v", err)
+		}
+		if len(repos) != 2 {
+			t.Fatalf("expected 2 paginated repos, got %d: %+v", len(repos), repos)
+		}
+		if repos[0].FullName() != "org/docs" {
+			t.Errorf("first repo FullName = %q, want org/docs", repos[0].FullName())
+		}
+		if !reflect.DeepEqual(repos[0].TopicNames(), []string{"docs", "collab"}) {
+			t.Errorf("first repo topics = %v, want [docs collab]", repos[0].TopicNames())
+		}
+		if repos[0].PrimaryLanguage.Name != "Markdown" {
+			t.Errorf("first repo language = %q, want Markdown", repos[0].PrimaryLanguage.Name)
+		}
+		if repos[1].FullName() != "user/docs" {
+			t.Errorf("second repo FullName = %q, want user/docs", repos[1].FullName())
+		}
+		if repos[1].PrimaryLanguage.Name != "" {
+			t.Errorf("second repo language = %q, want empty", repos[1].PrimaryLanguage.Name)
+		}
+	})
+
+	t.Run("rejects non-owner affiliations for another user", func(t *testing.T) {
+		_, err := cmd.GetReposForAffiliations("someuser", "collaborator")
+		if err == nil {
+			t.Fatal("expected error for --user with collaborator affiliation, got nil")
+		}
+		if !strings.Contains(err.Error(), "authenticated user") {
+			t.Errorf("expected error to mention authenticated user, got: %v", err)
+		}
+	})
+}

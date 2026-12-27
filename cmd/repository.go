@@ -6,21 +6,31 @@ import (
 	"strings"
 )
 
-// BuildRepoMap creates a name-to-repo lookup map
+// BuildRepoMap creates a full-name-to-repo lookup map to avoid collisions across owners
 func BuildRepoMap(repos []Repo) map[string]Repo {
 	repoMap := make(map[string]Repo, len(repos))
 	for _, repo := range repos {
-		repoMap[repo.Name] = repo
+		repoMap[repo.FullName()] = repo
 	}
 	return repoMap
 }
 
-// BuildRepoPreview creates a repository preview string
+// BuildRepoPreview creates a repository preview string using the repo name as header
 func BuildRepoPreview(repo Repo) string {
+	return BuildRepoPreviewWithFullName(repo, false)
+}
+
+// BuildRepoPreviewWithFullName creates a repository preview string, optionally showing owner/name in the header
+func BuildRepoPreviewWithFullName(repo Repo, useFullName bool) string {
 	var b strings.Builder
 
+	title := repo.Name
+	if useFullName {
+		title = repo.FullName()
+	}
+
 	languageIcon := GetLanguageIcon(repo.PrimaryLanguage.Name)
-	b.WriteString(fmt.Sprintf("# %s\n\n%s Language: %s\n", repo.Name, languageIcon, repo.PrimaryLanguage.Name))
+	b.WriteString(fmt.Sprintf("# %s\n\n%s Language: %s\n", title, languageIcon, repo.PrimaryLanguage.Name))
 
 	if repo.Description != "" {
 		b.WriteString(fmt.Sprintf("%s %s\n", GetIcon("info"), repo.Description))
@@ -73,13 +83,23 @@ func BuildRepoPreview(repo Repo) string {
 	return b.String()
 }
 
-// SelectReposByNames filters repositories by name using map lookup
+// SelectReposByNames filters repositories by full name or bare name using map lookup
 func SelectReposByNames(repoMap map[string]Repo, selectedNames []string) []Repo {
 	var selectedRepos []Repo
 	for _, name := range selectedNames {
-		if name != "" {
-			if repo, exists := repoMap[name]; exists {
-				selectedRepos = append(selectedRepos, repo)
+		if name == "" {
+			continue
+		}
+		if repo, exists := repoMap[name]; exists {
+			selectedRepos = append(selectedRepos, repo)
+			continue
+		}
+		if !strings.Contains(name, "/") {
+			for _, repo := range repoMap {
+				if repo.Name == name {
+					selectedRepos = append(selectedRepos, repo)
+					break
+				}
 			}
 		}
 	}
