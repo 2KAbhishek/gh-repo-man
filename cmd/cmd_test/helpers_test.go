@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -173,7 +174,12 @@ func ensureFakeCommandInPath(t *testing.T, name string) {
 	t.Helper()
 	binDir := t.TempDir()
 	fakeBin := binDir + string(os.PathSeparator) + name
-	if err := os.WriteFile(fakeBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	content := "#!/bin/sh\nexit 0\n"
+	if runtime.GOOS == "windows" {
+		fakeBin += ".cmd"
+		content = "@echo off\r\nexit /b 0\r\n"
+	}
+	if err := os.WriteFile(fakeBin, []byte(content), 0o755); err != nil {
 		t.Fatalf("failed to create fake binary %s: %v", name, err)
 	}
 	originalPath := os.Getenv("PATH")

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -178,7 +179,7 @@ func GetReposForAffiliations(user, affiliations string) ([]Repo, error) {
 	normalized := FormatAffiliationsFlag(parsed)
 
 	if RefreshCache {
-		return forceFetchReposForAffiliations(user, normalized)
+		return forceFetchReposForAffiliations(user, parsed, normalized)
 	}
 
 	cachedRepos, loadErr := LoadReposFromCacheForAffiliations(user, normalized)
@@ -186,32 +187,32 @@ func GetReposForAffiliations(user, affiliations string) ([]Repo, error) {
 		execFn := ExecCommand
 		limit := parseRepoLimit()
 		// Always rehydrate cache in background on startup for instant UI responsiveness
-		go func(u, aff string, run execFunc, repoLimit int) {
+		go func(u, aff string, parsedAff []string, run execFunc, repoLimit int) {
 			ctx, cancel := context.WithTimeout(context.Background(), DefaultContextTimeout)
 			defer cancel()
-			if repos, err := getReposWithAffiliationsContext(ctx, u, aff, run, repoLimit); err == nil {
+			if repos, err := fetchReposForValidated(ctx, u, parsedAff, run, repoLimit); err == nil {
 				_ = SaveReposToCacheForAffiliations(u, aff, repos)
 			}
-		}(user, normalized, execFn, limit)
+		}(user, normalized, parsed, execFn, limit)
 		return cachedRepos, nil
 	}
 
-	return forceFetchReposForAffiliations(user, normalized)
+	return forceFetchReposForAffiliations(user, parsed, normalized)
 }
 
 type execFunc func(name string, arg ...string) *exec.Cmd
 
-func forceFetchReposForAffiliations(user, affiliations string) ([]Repo, error) {
+func forceFetchReposForAffiliations(user string, parsed []string, normalized string) ([]Repo, error) {
 	fmt.Fprintf(os.Stderr, "%s Loading repositories...\n", GetIcon("info"))
 
 	ctx, cancel := context.WithTimeout(context.Background(), DefaultContextTimeout)
 	defer cancel()
-	repos, err := GetReposWithAffiliationsContext(ctx, user, affiliations)
+	repos, err := fetchReposForValidated(ctx, user, parsed, ExecCommand, parseRepoLimit())
 	if err != nil {
 		return nil, err
 	}
 
-	if err := SaveReposToCacheForAffiliations(user, affiliations, repos); err != nil {
+	if err := SaveReposToCacheForAffiliations(user, normalized, repos); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: Failed to save repos to cache: %v\n", err)
 	}
 
@@ -225,10 +226,6 @@ func GetReposWithContext(ctx context.Context, user string) ([]Repo, error) {
 
 // GetReposWithAffiliationsContext fetches repositories for the given user and affiliations.
 func GetReposWithAffiliationsContext(ctx context.Context, user, affiliations string) ([]Repo, error) {
-	return getReposWithAffiliationsContext(ctx, user, affiliations, ExecCommand, parseRepoLimit())
-}
-
-func getReposWithAffiliationsContext(ctx context.Context, user, affiliations string, execFn execFunc, limit int) ([]Repo, error) {
 	if err := ValidateUsername(user); err != nil {
 		return nil, fmt.Errorf("invalid username: %w", err)
 	}
@@ -236,7 +233,10 @@ func getReposWithAffiliationsContext(ctx context.Context, user, affiliations str
 	if err != nil {
 		return nil, err
 	}
+	return fetchReposForValidated(ctx, user, parsed, ExecCommand, parseRepoLimit())
+}
 
+func fetchReposForValidated(ctx context.Context, user string, parsed []string, execFn execFunc, limit int) ([]Repo, error) {
 	if user == "" && IncludesNonOwnerAffiliation(parsed) {
 		return fetchReposGraphQL(ctx, parsed, execFn, limit)
 	}
@@ -271,7 +271,7 @@ func runGhCommandWithContext(ctx context.Context, execFn execFunc, args ...strin
 	select {
 	case <-ctx.Done():
 		if cmd.Process != nil {
-			if killErr := cmd.Process.Kill(); killErr != nil {
+			if killErr := cmd.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
 				fmt.Fprintf(os.Stderr, "Warning: Failed to kill process: %v\n", killErr)
 			}
 		}

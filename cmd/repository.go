@@ -95,11 +95,19 @@ func SelectReposByNames(repoMap map[string]Repo, selectedNames []string) []Repo 
 			continue
 		}
 		if !strings.Contains(name, "/") {
+			var match Repo
+			matches := 0
 			for _, repo := range repoMap {
 				if repo.Name == name {
-					selectedRepos = append(selectedRepos, repo)
-					break
+					match = repo
+					matches++
+					if matches > 1 {
+						break
+					}
 				}
+			}
+			if matches == 1 {
+				selectedRepos = append(selectedRepos, match)
 			}
 		}
 	}

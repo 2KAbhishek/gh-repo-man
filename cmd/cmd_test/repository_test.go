@@ -343,6 +343,12 @@ func TestBuildRepoMapAndSelectCollisionSafe(t *testing.T) {
 		t.Errorf("unexpected selected repos: %+v", selected)
 	}
 
+	// Ambiguous bare name should not randomly pick one owner
+	ambiguous := cmd.SelectReposByNames(repoMap, []string{"docs"})
+	if len(ambiguous) != 0 {
+		t.Errorf("expected ambiguous bare name lookup to return no repos, got %+v", ambiguous)
+	}
+
 	// Single-owner bare name fallback still resolves
 	singleOwnerMap := cmd.BuildRepoMap([]cmd.Repo{{Name: "solo", Owner: cmd.Owner{Login: "user"}}})
 	fallback := cmd.SelectReposByNames(singleOwnerMap, []string{"solo"})

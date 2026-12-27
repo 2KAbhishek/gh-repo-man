@@ -310,6 +310,9 @@ func runMain(command *cobra.Command) error {
 
 	if len(sortedRepos) == 0 {
 		fmt.Println("No repositories found matching the criteria.")
+		if User == "" && !IncludesNonOwnerAffiliation(parsedAffiliations) {
+			fmt.Println("Try --affiliations all to include collaborator and organization repositories.")
+		}
 		return nil
 	}
 
@@ -376,18 +379,25 @@ func handleRepoSelection(selectedNames []string, sortedRepos []Repo) error {
 	return nil
 }
 
+func quoteArgIfNeeded(arg string) string {
+	if strings.ContainsAny(arg, " \t") && !(strings.HasPrefix(arg, `"`) && strings.HasSuffix(arg, `"`)) {
+		return `"` + arg + `"`
+	}
+	return arg
+}
+
 func buildPreviewCommand(user, affiliations, stateFile string) string {
 	cmdInvocation := GetCommandInvocation()
 	var parts []string
 	parts = append(parts, cmdInvocation, "preview", "{}")
 	if configPath != "" && configPath != DefaultConfigPath {
-		parts = append(parts, "--config", configPath)
+		parts = append(parts, "--config", quoteArgIfNeeded(configPath))
 	}
 	if user != "" {
 		parts = append(parts, "--user", user)
 	}
 	if stateFile != "" {
-		parts = append(parts, "--state-file", stateFile)
+		parts = append(parts, "--state-file", quoteArgIfNeeded(stateFile))
 	} else if affiliations != "" && affiliations != DefaultAffiliations {
 		parts = append(parts, "--affiliations", affiliations)
 	}
@@ -403,24 +413,24 @@ func buildReloadCommandWithOptions(user, affiliations, stateFile string, refresh
 	var parts []string
 	parts = append(parts, cmdInvocation, "list")
 	if configPath != "" && configPath != DefaultConfigPath {
-		parts = append(parts, "--config", configPath)
+		parts = append(parts, "--config", quoteArgIfNeeded(configPath))
 	}
 	if user != "" {
 		parts = append(parts, "--user", user)
 	}
 	if stateFile != "" {
-		parts = append(parts, "--state-file", stateFile)
+		parts = append(parts, "--state-file", quoteArgIfNeeded(stateFile))
 	} else if affiliations != "" && affiliations != DefaultAffiliations {
 		parts = append(parts, "--affiliations", affiliations)
 	}
 	if RepoType != "" {
-		parts = append(parts, "--type", RepoType)
+		parts = append(parts, "--type", quoteArgIfNeeded(RepoType))
 	}
 	if LanguageFilter != "" {
-		parts = append(parts, "--language", LanguageFilter)
+		parts = append(parts, "--language", quoteArgIfNeeded(LanguageFilter))
 	}
 	if SortBy != "" {
-		parts = append(parts, "--sort", SortBy)
+		parts = append(parts, "--sort", quoteArgIfNeeded(SortBy))
 	}
 	if refresh {
 		parts = append(parts, "--refresh")
