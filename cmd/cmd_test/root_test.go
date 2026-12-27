@@ -321,7 +321,7 @@ func TestListCmdToggleAction(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to read updated state file: %v", err)
 	}
-	if strings.TrimSpace(string(stateData)) != "all" {
+	if !strings.Contains(string(stateData), `"affiliations":"all"`) {
 		t.Errorf("expected state file to toggle to 'all', got %q", string(stateData))
 	}
 	if !strings.Contains(output, "reload(") || !strings.Contains(output, "change-header(") || !strings.Contains(output, "[all]") {
@@ -437,7 +437,7 @@ func TestListCmdToggleAndPreviewStateFile(t *testing.T) {
 	if readErr != nil {
 		t.Fatalf("failed to read state file after failed toggle: %v", readErr)
 	}
-	if strings.TrimSpace(string(stateData)) != "owner" {
+	if !strings.Contains(string(stateData), `"affiliations":"owner"`) {
 		t.Errorf("expected state file to stay 'owner' after failed toggle, got %q", string(stateData))
 	}
 }

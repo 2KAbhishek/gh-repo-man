@@ -42,6 +42,8 @@ var (
 	listRefresh         bool
 	listToggle          bool
 	listToggleAction    bool
+	listCycle           string
+	listCycleAction     string
 )
 
 var rootCmd = &cobra.Command{
@@ -70,9 +72,9 @@ var PreviewCmd = &cobra.Command{
 		repoName := args[0]
 
 		targetUser := resolveFlagValue(previewUser, User)
-		targetAffiliations := resolveEffectiveAffiliations(previewStateFile, previewAffiliations)
+		state := resolveInteractiveState(previewStateFile, previewAffiliations)
 
-		repos, err := GetReposForAffiliations(targetUser, targetAffiliations)
+		repos, err := GetReposForAffiliations(targetUser, state.Affiliations)
 		if err != nil {
 			fmt.Println("Error fetching repos for preview:", err)
 			return
@@ -84,7 +86,7 @@ var PreviewCmd = &cobra.Command{
 			return
 		}
 
-		fmt.Print(BuildRepoPreviewWithFullName(*targetRepo, shouldUseFullName(targetAffiliations)))
+		fmt.Print(BuildRepoPreviewWithFullName(*targetRepo, shouldUseFullName(state.Affiliations)))
 	},
 }
 
@@ -94,48 +96,70 @@ var ListCmd = &cobra.Command{
 	Hidden: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		targetUser := resolveFlagValue(listUser, User)
-		targetAffiliations := resolveEffectiveAffiliations(listStateFile, listAffiliations)
+		state := resolveInteractiveState(listStateFile, listAffiliations)
 
-		if listToggleAction {
-			nextAffiliations := ToggleAffiliations(targetAffiliations)
+		actionField := resolveCycleField(listCycleAction, listToggleAction)
+		if actionField != "" {
+			nextState, err := cycleInteractiveState(targetUser, actionField, state)
+			if err != nil {
+				return err
+			}
 			if listStateFile != "" {
-				if err := writeStateFile(listStateFile, nextAffiliations); err != nil {
-					return fmt.Errorf("failed to update toggle state: %w", err)
+				if err := writeInteractiveState(listStateFile, nextState); err != nil {
+					return fmt.Errorf("failed to update interactive state: %w", err)
 				}
 			}
-			reloadCmd := buildReloadCommandWithOptions(targetUser, nextAffiliations, listStateFile, false, false, false)
-			header := BuildFzfHeader(targetUser, nextAffiliations)
-			fmt.Printf("reload(%s)+change-header(%s)", reloadCmd, header)
+			reloadCmd := buildReloadCommandWithOptions(reloadOptions{
+				user:         targetUser,
+				affiliations: nextState.Affiliations,
+				stateFile:    listStateFile,
+			})
+			fmt.Printf("reload(%s)+change-header(%s)", reloadCmd, BuildInteractiveHeader(targetUser, nextState))
 			return nil
 		}
 
-		shouldPersistToggle := false
-		if listToggle {
-			targetAffiliations = ToggleAffiliations(targetAffiliations)
-			shouldPersistToggle = listStateFile != ""
+		cycleField := resolveCycleField(listCycle, listToggle)
+		shouldPersist := false
+		if cycleField != "" {
+			nextState, err := cycleInteractiveState(targetUser, cycleField, state)
+			if err != nil {
+				return err
+			}
+			state = nextState
+			shouldPersist = listStateFile != ""
 		}
 
 		oldRefresh := RefreshCache
-		RefreshCache = listRefresh || (!listToggle && listStateFile == "")
+		RefreshCache = listRefresh || (cycleField == "" && listStateFile == "")
 		defer func() { RefreshCache = oldRefresh }()
 
-		sortedRepos, err := processRepositoriesForAffiliations(targetUser, targetAffiliations)
+		sortedRepos, err := processRepositoriesWithFilters(targetUser, state.Affiliations, state.RepoType, state.Language, state.SortBy)
 		if err != nil {
 			return err
 		}
 
-		if shouldPersistToggle {
-			if err := writeStateFile(listStateFile, targetAffiliations); err != nil {
-				return fmt.Errorf("failed to update toggle state: %w", err)
+		if shouldPersist {
+			if err := writeInteractiveState(listStateFile, state); err != nil {
+				return fmt.Errorf("failed to update interactive state: %w", err)
 			}
 		}
 
-		useFullName := shouldUseFullName(targetAffiliations)
+		useFullName := shouldUseFullName(state.Affiliations)
 		for _, name := range extractRepoNamesForMode(sortedRepos, useFullName) {
 			fmt.Println(name)
 		}
 		return nil
 	},
+}
+
+func resolveCycleField(explicitField string, legacyToggle bool) string {
+	if explicitField != "" {
+		return explicitField
+	}
+	if legacyToggle {
+		return CycleFieldScope
+	}
+	return ""
 }
 
 func resolveFlagValue(primary, fallback string) string {
@@ -145,13 +169,19 @@ func resolveFlagValue(primary, fallback string) string {
 	return fallback
 }
 
-func resolveEffectiveAffiliations(stateFile, flagAffiliations string) string {
-	fallback := resolveFlagValue(flagAffiliations, Affiliations)
-	if fallback == "" {
-		fallback = DefaultAffiliations
+func resolveInteractiveState(stateFile, flagAffiliations string) InteractiveState {
+	aff := resolveFlagValue(flagAffiliations, Affiliations)
+	if aff == "" {
+		aff = DefaultAffiliations
+	}
+	fallback := InteractiveState{
+		Affiliations: aff,
+		SortBy:       SortBy,
+		Language:     LanguageFilter,
+		RepoType:     RepoType,
 	}
 	if stateFile != "" {
-		return readStateFile(stateFile, fallback)
+		return readInteractiveState(stateFile, fallback)
 	}
 	return fallback
 }
@@ -167,46 +197,6 @@ func formatScopeLabel(affiliations string) string {
 		return AffiliationOwner
 	}
 	return FormatAffiliationsKey(parsed)
-}
-
-func createStateFile(affiliations string) (string, error) {
-	tmpFile, err := os.CreateTemp("", "gh-repo-man-state-*")
-	if err != nil {
-		return "", err
-	}
-	name := tmpFile.Name()
-	if err := tmpFile.Chmod(0o600); err != nil {
-		_ = tmpFile.Close()
-		_ = os.Remove(name)
-		return "", err
-	}
-	if _, err := tmpFile.WriteString(affiliations); err != nil {
-		_ = tmpFile.Close()
-		_ = os.Remove(name)
-		return "", err
-	}
-	if err := tmpFile.Close(); err != nil {
-		_ = os.Remove(name)
-		return "", err
-	}
-	return name, nil
-}
-
-func readStateFile(path, fallback string) string {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return fallback
-	}
-	raw := strings.TrimSpace(string(data))
-	parsed, err := ParseAffiliations(raw)
-	if err != nil {
-		return fallback
-	}
-	return FormatAffiliationsFlag(parsed)
-}
-
-func writeStateFile(path, affiliations string) error {
-	return atomicWriteFile(path, []byte(affiliations))
 }
 
 func GetCommandInvocation() string {
@@ -281,6 +271,8 @@ func init() {
 	ListCmd.Flags().BoolVar(&listRefresh, "refresh", false, "Force refresh repositories from GitHub")
 	ListCmd.Flags().BoolVar(&listToggle, "toggle", false, "Toggle between owner and all affiliations before listing")
 	ListCmd.Flags().BoolVar(&listToggleAction, "toggle-action", false, "Toggle state and emit fzf actions to reload and update header")
+	ListCmd.Flags().StringVar(&listCycle, "cycle", "", "Cycle interactive field (scope, sort, language, type) before listing")
+	ListCmd.Flags().StringVar(&listCycleAction, "cycle-action", "", "Cycle interactive field and emit fzf actions to reload and update header")
 	rootCmd.AddCommand(ListCmd)
 }
 
@@ -303,7 +295,14 @@ func runMain(command *cobra.Command) error {
 		return err
 	}
 
-	sortedRepos, err := processRepositoriesForAffiliations(User, initialAffiliations)
+	initialState := InteractiveState{
+		Affiliations: initialAffiliations,
+		SortBy:       SortBy,
+		Language:     LanguageFilter,
+		RepoType:     RepoType,
+	}
+
+	sortedRepos, err := processRepositoriesWithFilters(User, initialState.Affiliations, initialState.RepoType, initialState.Language, initialState.SortBy)
 	if err != nil {
 		return err
 	}
@@ -317,19 +316,17 @@ func runMain(command *cobra.Command) error {
 	}
 
 	stateFile := ""
-	if User == "" {
-		sf, sfErr := createStateFile(initialAffiliations)
-		if sfErr != nil {
-			fmt.Fprintf(os.Stderr, "Warning: Failed to create toggle state file: %v\n", sfErr)
-		} else {
-			stateFile = sf
-			defer func() { _ = os.Remove(stateFile) }()
-		}
+	sf, sfErr := createInteractiveStateFile(initialState)
+	if sfErr != nil {
+		fmt.Fprintf(os.Stderr, "Warning: Failed to create interactive state file: %v\n", sfErr)
+	} else {
+		stateFile = sf
+		defer func() { _ = os.Remove(stateFile) }()
 	}
 
 	repoNames := extractRepoNamesForMode(sortedRepos, IncludesNonOwnerAffiliation(parsedAffiliations))
 
-	selectedNames, err := runFzfSelection(repoNames, User, initialAffiliations, stateFile)
+	selectedNames, err := runFzfSelection(repoNames, User, initialState, stateFile)
 	if err != nil {
 		if err.Error() == "selection cancelled" {
 			fmt.Println("Selection cancelled.")
@@ -338,14 +335,14 @@ func runMain(command *cobra.Command) error {
 		return err
 	}
 
-	finalAffiliations := initialAffiliations
+	finalState := initialState
 	if stateFile != "" {
-		finalAffiliations = readStateFile(stateFile, initialAffiliations)
+		finalState = readInteractiveState(stateFile, initialState)
 	}
 
 	oldRefresh := RefreshCache
 	RefreshCache = false
-	finalRepos, err := processRepositoriesForAffiliations(User, finalAffiliations)
+	finalRepos, err := processRepositoriesWithFilters(User, finalState.Affiliations, finalState.RepoType, finalState.Language, finalState.SortBy)
 	RefreshCache = oldRefresh
 	if err != nil {
 		finalRepos = sortedRepos
@@ -404,47 +401,62 @@ func buildPreviewCommand(user, affiliations, stateFile string) string {
 	return strings.Join(parts, " ")
 }
 
-func BuildReloadCommand(user string) string {
-	return buildReloadCommandWithOptions(user, Affiliations, "", false, false, false)
+type reloadOptions struct {
+	user         string
+	affiliations string
+	stateFile    string
+	refresh      bool
+	cycleField   string
+	cycleAction  string
 }
 
-func buildReloadCommandWithOptions(user, affiliations, stateFile string, refresh, toggle, toggleAction bool) string {
+func BuildReloadCommand(user string) string {
+	return buildReloadCommandWithOptions(reloadOptions{
+		user:         user,
+		affiliations: Affiliations,
+	})
+}
+
+func buildReloadCommandWithOptions(opts reloadOptions) string {
 	cmdInvocation := GetCommandInvocation()
 	var parts []string
 	parts = append(parts, cmdInvocation, "list")
 	if configPath != "" && configPath != DefaultConfigPath {
 		parts = append(parts, "--config", quoteArgIfNeeded(configPath))
 	}
-	if user != "" {
-		parts = append(parts, "--user", user)
+	if opts.user != "" {
+		parts = append(parts, "--user", opts.user)
 	}
-	if stateFile != "" {
-		parts = append(parts, "--state-file", quoteArgIfNeeded(stateFile))
-	} else if affiliations != "" && affiliations != DefaultAffiliations {
-		parts = append(parts, "--affiliations", affiliations)
+	if opts.stateFile != "" {
+		// State file is the single source of truth for affiliations, sort, language, and type.
+		parts = append(parts, "--state-file", quoteArgIfNeeded(opts.stateFile))
+	} else {
+		if opts.affiliations != "" && opts.affiliations != DefaultAffiliations {
+			parts = append(parts, "--affiliations", opts.affiliations)
+		}
+		if RepoType != "" {
+			parts = append(parts, "--type", quoteArgIfNeeded(RepoType))
+		}
+		if LanguageFilter != "" {
+			parts = append(parts, "--language", quoteArgIfNeeded(LanguageFilter))
+		}
+		if SortBy != "" {
+			parts = append(parts, "--sort", quoteArgIfNeeded(SortBy))
+		}
 	}
-	if RepoType != "" {
-		parts = append(parts, "--type", quoteArgIfNeeded(RepoType))
-	}
-	if LanguageFilter != "" {
-		parts = append(parts, "--language", quoteArgIfNeeded(LanguageFilter))
-	}
-	if SortBy != "" {
-		parts = append(parts, "--sort", quoteArgIfNeeded(SortBy))
-	}
-	if refresh {
+	if opts.refresh {
 		parts = append(parts, "--refresh")
 	}
-	if toggle {
-		parts = append(parts, "--toggle")
+	if opts.cycleField != "" {
+		parts = append(parts, "--cycle", opts.cycleField)
 	}
-	if toggleAction {
-		parts = append(parts, "--toggle-action")
+	if opts.cycleAction != "" {
+		parts = append(parts, "--cycle-action", opts.cycleAction)
 	}
 	return strings.Join(parts, " ")
 }
 
-// BuildFzfHeader returns the fzf header text showing available shortcuts and active scope.
+// BuildFzfHeader returns the fzf header text showing scope toggle shortcut.
 func BuildFzfHeader(user, affiliations string) string {
 	if user != "" {
 		return "Ctrl+r: refresh"
@@ -488,26 +500,63 @@ func isFzfVersionAtLeast(versionOutput string) bool {
 	return minor >= minFzfTransformMinor
 }
 
-func runFzfSelection(repoNames []string, user, affiliations, stateFile string) ([]string, error) {
-	previewCmd := buildPreviewCommand(user, affiliations, stateFile)
-	reloadCmd := buildReloadCommandWithOptions(user, affiliations, stateFile, stateFile != "", false, false)
+type keyCycleBinding struct {
+	key   string
+	field string
+}
+
+func buildInteractiveBindings(user, stateFile string, state InteractiveState, useTransform bool) []string {
+	var bindings []keyCycleBinding
+	if user == "" {
+		bindings = append(bindings, keyCycleBinding{key: "ctrl-o", field: CycleFieldScope})
+	}
+	bindings = append(bindings,
+		keyCycleBinding{key: "ctrl-s", field: CycleFieldSort},
+		keyCycleBinding{key: "ctrl-l", field: CycleFieldLanguage},
+		keyCycleBinding{key: "ctrl-x", field: CycleFieldType},
+	)
+
+	args := make([]string, 0, len(bindings)*2)
+	for _, b := range bindings {
+		opts := reloadOptions{
+			user:         user,
+			affiliations: state.Affiliations,
+			stateFile:    stateFile,
+		}
+		var action string
+		if useTransform {
+			opts.cycleAction = b.field
+			action = "transform(" + buildReloadCommandWithOptions(opts) + ")"
+		} else {
+			opts.cycleField = b.field
+			action = "reload(" + buildReloadCommandWithOptions(opts) + ")"
+		}
+		args = append(args, "--bind", b.key+":"+action)
+	}
+	return args
+}
+
+func runFzfSelection(repoNames []string, user string, state InteractiveState, stateFile string) ([]string, error) {
+	previewCmd := buildPreviewCommand(user, state.Affiliations, stateFile)
+	reloadCmd := buildReloadCommandWithOptions(reloadOptions{
+		user:         user,
+		affiliations: state.Affiliations,
+		stateFile:    stateFile,
+		refresh:      stateFile != "",
+	})
+	header := BuildFzfHeader(user, state.Affiliations)
+	if stateFile != "" {
+		header = BuildInteractiveHeader(user, state)
+	}
 	fzfArgs := []string{
 		"--multi",
 		"--preview", previewCmd,
 		"--bind", "ctrl-r:reload(" + reloadCmd + ")",
-		"--header", BuildFzfHeader(user, affiliations),
+		"--header", header,
 	}
 
-	if user == "" && stateFile != "" {
-		var toggleBinding string
-		if supportsFzfTransform() {
-			toggleActionCmd := buildReloadCommandWithOptions(user, affiliations, stateFile, false, false, true)
-			toggleBinding = "ctrl-o:transform(" + toggleActionCmd + ")"
-		} else {
-			toggleReloadCmd := buildReloadCommandWithOptions(user, affiliations, stateFile, false, true, false)
-			toggleBinding = "ctrl-o:reload(" + toggleReloadCmd + ")"
-		}
-		fzfArgs = append(fzfArgs, "--bind", toggleBinding)
+	if stateFile != "" {
+		fzfArgs = append(fzfArgs, buildInteractiveBindings(user, stateFile, state, supportsFzfTransform())...)
 	}
 
 	fzfCmd := exec.Command("fzf", fzfArgs...)
@@ -531,14 +580,14 @@ func runFzfSelection(repoNames []string, user, affiliations, stateFile string) (
 	return selectedNames, nil
 }
 
-func processRepositoriesForAffiliations(user, affiliations string) ([]Repo, error) {
+func processRepositoriesWithFilters(user, affiliations, repoType, language, sortBy string) ([]Repo, error) {
 	repos, err := GetReposForAffiliations(user, affiliations)
 	if err != nil {
 		return nil, err
 	}
 
-	filteredRepos := FilterRepositories(repos, RepoType, LanguageFilter)
-	sortedRepos := SortRepositories(filteredRepos, SortBy)
+	filteredRepos := FilterRepositories(repos, repoType, language)
+	sortedRepos := SortRepositories(filteredRepos, sortBy)
 
 	return sortedRepos, nil
 }

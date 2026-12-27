@@ -1,0 +1,213 @@
+package cmd
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+)
+
+const (
+	CycleFieldScope    = "scope"
+	CycleFieldSort     = "sort"
+	CycleFieldLanguage = "language"
+	CycleFieldType     = "type"
+
+	labelAll     = "all"
+	labelUpdated = "updated"
+)
+
+// InteractiveState tracks the active filter and sort state for an fzf session.
+type InteractiveState struct {
+	Affiliations string `json:"affiliations"`
+	SortBy       string `json:"sort_by"`
+	Language     string `json:"language"`
+	RepoType     string `json:"repo_type"`
+}
+
+var (
+	// SortCycleOrder defines the Ctrl+s sort cycle order.
+	SortCycleOrder = []string{"updated", "stars", "name", "created", "forks", "issues", "size", "language"}
+	// TypeCycleOrder defines the Ctrl+x type cycle order ("" represents all types).
+	TypeCycleOrder = []string{"", "private", "forked", "archived", "template"}
+)
+
+func createInteractiveStateFile(state InteractiveState) (string, error) {
+	data, err := json.Marshal(state)
+	if err != nil {
+		return "", err
+	}
+	tmpFile, err := os.CreateTemp("", "gh-repo-man-state-*")
+	if err != nil {
+		return "", err
+	}
+	name := tmpFile.Name()
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(name)
+		return "", err
+	}
+	if _, err := tmpFile.Write(data); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(name)
+		return "", err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(name)
+		return "", err
+	}
+	return name, nil
+}
+
+func readInteractiveState(path string, fallback InteractiveState) InteractiveState {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fallback
+	}
+	raw := strings.TrimSpace(string(data))
+	if raw == "" {
+		return fallback
+	}
+
+	var state InteractiveState
+	if err := json.Unmarshal([]byte(raw), &state); err == nil {
+		if state.Affiliations == "" {
+			state.Affiliations = fallback.Affiliations
+		} else if parsed, parseErr := ParseAffiliations(state.Affiliations); parseErr == nil {
+			state.Affiliations = FormatAffiliationsFlag(parsed)
+		} else {
+			state.Affiliations = fallback.Affiliations
+		}
+		return state
+	}
+
+	// Backwards compatibility for plain-text affiliation state files.
+	parsed, err := ParseAffiliations(raw)
+	if err != nil {
+		return fallback
+	}
+	fallback.Affiliations = FormatAffiliationsFlag(parsed)
+	return fallback
+}
+
+func writeInteractiveState(path string, state InteractiveState) error {
+	data, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	return atomicWriteFile(path, data)
+}
+
+func nextInCycle(order []string, current string) string {
+	normalized := strings.ToLower(strings.TrimSpace(current))
+	for i, val := range order {
+		if strings.ToLower(val) == normalized {
+			return order[(i+1)%len(order)]
+		}
+	}
+	return order[0]
+}
+
+// NextSort returns the next sort criterion in SortCycleOrder.
+func NextSort(current string) string {
+	normalized := strings.ToLower(strings.TrimSpace(current))
+	if normalized == "" || normalized == "pushed" {
+		normalized = labelUpdated
+	}
+	return nextInCycle(SortCycleOrder, normalized)
+}
+
+// NextRepoType returns the next repository type filter in TypeCycleOrder.
+func NextRepoType(current string) string {
+	return nextInCycle(TypeCycleOrder, current)
+}
+
+// ExtractLanguages returns sorted unique non-empty primary languages from repos.
+func ExtractLanguages(repos []Repo) []string {
+	seen := make(map[string]string)
+	for _, repo := range repos {
+		name := strings.TrimSpace(repo.PrimaryLanguage.Name)
+		if name == "" {
+			continue
+		}
+		key := strings.ToLower(name)
+		if _, exists := seen[key]; !exists {
+			seen[key] = name
+		}
+	}
+
+	languages := make([]string, 0, len(seen))
+	for _, lang := range seen {
+		languages = append(languages, lang)
+	}
+	sort.Slice(languages, func(i, j int) bool {
+		return strings.ToLower(languages[i]) < strings.ToLower(languages[j])
+	})
+	return languages
+}
+
+// NextLanguage returns the next language filter ("" for all) based on available repo languages.
+func NextLanguage(repos []Repo, current string) string {
+	languages := ExtractLanguages(repos)
+	if len(languages) == 0 {
+		return ""
+	}
+	order := make([]string, 0, len(languages)+1)
+	order = append(order, "")
+	order = append(order, languages...)
+	return nextInCycle(order, current)
+}
+
+func formatFilterLabel(value, emptyLabel string) string {
+	if strings.TrimSpace(value) == "" {
+		return emptyLabel
+	}
+	return value
+}
+
+// BuildInteractiveHeader returns the fzf header displaying active state and toggle shortcuts.
+func BuildInteractiveHeader(user string, state InteractiveState) string {
+	parts := []string{"Ctrl+r: refresh"}
+	if user == "" {
+		parts = append(parts, fmt.Sprintf("Ctrl+o: scope [%s]", formatScopeLabel(state.Affiliations)))
+	}
+	parts = append(parts,
+		fmt.Sprintf("Ctrl+s: sort [%s]", formatFilterLabel(state.SortBy, labelUpdated)),
+		fmt.Sprintf("Ctrl+l: lang [%s]", formatFilterLabel(state.Language, labelAll)),
+		fmt.Sprintf("Ctrl+x: type [%s]", formatFilterLabel(state.RepoType, labelAll)),
+	)
+	return strings.Join(parts, " | ")
+}
+
+func cycleInteractiveState(user, field string, state InteractiveState) (InteractiveState, error) {
+	next := state
+	switch strings.ToLower(strings.TrimSpace(field)) {
+	case CycleFieldScope:
+		if user != "" {
+			return state, fmt.Errorf("scope toggle is only supported for the authenticated user, not %s", GetUserContext(user))
+		}
+		next.Affiliations = ToggleAffiliations(state.Affiliations)
+	case CycleFieldSort:
+		next.SortBy = NextSort(state.SortBy)
+	case CycleFieldType:
+		next.RepoType = NextRepoType(state.RepoType)
+	case CycleFieldLanguage:
+		repos, err := LoadReposFromCacheForAffiliations(user, state.Affiliations)
+		if err != nil || len(repos) == 0 {
+			oldRefresh := RefreshCache
+			RefreshCache = false
+			repos, err = GetReposForAffiliations(user, state.Affiliations)
+			RefreshCache = oldRefresh
+			if err != nil {
+				return state, err
+			}
+		}
+		filteredByType := FilterRepositories(repos, state.RepoType, "")
+		next.Language = NextLanguage(filteredByType, state.Language)
+	default:
+		return state, fmt.Errorf("unsupported cycle field %q (supported: %s, %s, %s, %s)",
+			field, CycleFieldScope, CycleFieldSort, CycleFieldLanguage, CycleFieldType)
+	}
+	return next, nil
+}
