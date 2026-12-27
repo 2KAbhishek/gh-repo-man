@@ -28,6 +28,11 @@ repos:
   # Default: "" (show all languages)
   language: ''
 
+  # Default repository affiliations (can be overridden by --affiliations flag)
+  # Comma-separated options: owner, collaborator, organization_member, or shorthand: all
+  # Default: "owner"
+  affiliations: owner
+
 # User interface settings
 ui:
   # Show README content in the fzf preview pane

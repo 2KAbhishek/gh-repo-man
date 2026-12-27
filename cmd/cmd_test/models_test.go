@@ -36,3 +36,19 @@ func TestTopicNamesEmpty(t *testing.T) {
 		t.Errorf("TopicNames() with empty topics = %v, want %v", result, expected)
 	}
 }
+
+func TestRepoFullName(t *testing.T) {
+	t.Run("with owner", func(t *testing.T) {
+		repo := cmd.Repo{Name: "repo1", Owner: cmd.Owner{Login: "org"}}
+		if got := repo.FullName(); got != "org/repo1" {
+			t.Errorf("FullName() = %q, want %q", got, "org/repo1")
+		}
+	})
+
+	t.Run("without owner", func(t *testing.T) {
+		repo := cmd.Repo{Name: "repo1"}
+		if got := repo.FullName(); got != "repo1" {
+			t.Errorf("FullName() = %q, want %q", got, "repo1")
+		}
+	})
+}

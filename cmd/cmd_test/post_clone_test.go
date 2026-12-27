@@ -25,6 +25,7 @@ func createTestReposForPostClone() []cmd.Repo {
 func TestHandlePostClone(t *testing.T) {
 	env := setupTempHome(t)
 	defer env.cleanup()
+	ensureFakeCommandInPath(t, "tea")
 
 	originalExecCommand := cmd.ExecCommand
 	defer func() { cmd.ExecCommand = originalExecCommand }()
@@ -158,6 +159,7 @@ func TestHandlePostClone(t *testing.T) {
 func TestOpenWithCommand(t *testing.T) {
 	env := setupTempHome(t)
 	defer env.cleanup()
+	ensureFakeCommandInPath(t, "tea")
 
 	originalExecCommand := cmd.ExecCommand
 	defer func() { cmd.ExecCommand = originalExecCommand }()
@@ -212,6 +214,7 @@ func TestOpenWithCommand(t *testing.T) {
 func TestHandlePostCloneWithExistingRepos(t *testing.T) {
 	env := setupTempHome(t)
 	defer env.cleanup()
+	ensureFakeCommandInPath(t, "tea")
 
 	cmd.SetConfig(cmd.Config{
 		Repos: cmd.ReposConfig{

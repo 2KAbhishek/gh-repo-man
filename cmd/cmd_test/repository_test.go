@@ -323,3 +323,54 @@ func TestSortRepositories(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildRepoMapAndSelectCollisionSafe(t *testing.T) {
+	repos := []cmd.Repo{
+		{Name: "docs", Owner: cmd.Owner{Login: "org"}, Description: "org docs"},
+		{Name: "docs", Owner: cmd.Owner{Login: "user"}, Description: "user docs"},
+	}
+
+	repoMap := cmd.BuildRepoMap(repos)
+	if len(repoMap) != 2 {
+		t.Fatalf("expected 2 entries in repoMap, got %d: %+v", len(repoMap), repoMap)
+	}
+
+	selected := cmd.SelectReposByNames(repoMap, []string{"org/docs", "user/docs"})
+	if len(selected) != 2 {
+		t.Fatalf("expected 2 selected repos, got %d", len(selected))
+	}
+	if selected[0].Description != "org docs" || selected[1].Description != "user docs" {
+		t.Errorf("unexpected selected repos: %+v", selected)
+	}
+
+	// Ambiguous bare name should not randomly pick one owner
+	ambiguous := cmd.SelectReposByNames(repoMap, []string{"docs"})
+	if len(ambiguous) != 0 {
+		t.Errorf("expected ambiguous bare name lookup to return no repos, got %+v", ambiguous)
+	}
+
+	// Single-owner bare name fallback still resolves
+	singleOwnerMap := cmd.BuildRepoMap([]cmd.Repo{{Name: "solo", Owner: cmd.Owner{Login: "user"}}})
+	fallback := cmd.SelectReposByNames(singleOwnerMap, []string{"solo"})
+	if len(fallback) != 1 || fallback[0].FullName() != "user/solo" {
+		t.Errorf("expected bare name fallback to match user/solo, got %+v", fallback)
+	}
+}
+
+func TestBuildRepoPreviewWithFullName(t *testing.T) {
+	repo := cmd.Repo{
+		Name:            "docs",
+		Owner:           cmd.Owner{Login: "org"},
+		PrimaryLanguage: cmd.Language{Name: "Markdown"},
+	}
+
+	fullPreview := cmd.BuildRepoPreviewWithFullName(repo, true)
+	if !strings.HasPrefix(fullPreview, "# org/docs\n") {
+		t.Errorf("expected preview header '# org/docs', got: %q", strings.Split(fullPreview, "\n")[0])
+	}
+
+	shortPreview := cmd.BuildRepoPreviewWithFullName(repo, false)
+	if !strings.HasPrefix(shortPreview, "# docs\n") {
+		t.Errorf("expected preview header '# docs', got: %q", strings.Split(shortPreview, "\n")[0])
+	}
+}

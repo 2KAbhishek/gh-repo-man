@@ -225,4 +225,67 @@ func TestConfigValidation(t *testing.T) {
 			t.Errorf("Expected fallback Username cache TTL to be 90d, got %s", config.Performance.Cache.Username)
 		}
 	})
+
+	t.Run("config with invalid affiliations falls back to default", func(t *testing.T) {
+		configPath := filepath.Join(env.tmpDir, "invalid-affiliations-config.yml")
+		configContent := `repos:
+  affiliations: "invalid"`
+		if err := os.WriteFile(configPath, []byte(configContent), 0o644); err != nil {
+			t.Fatalf("Failed to write config file: %v", err)
+		}
+
+		config := cmd.LoadConfig(configPath)
+		if config.Repos.Affiliations != cmd.DefaultAffiliations {
+			t.Errorf("Expected fallback Affiliations to be %q, got %q", cmd.DefaultAffiliations, config.Repos.Affiliations)
+		}
+	})
+}
+
+func TestParseAffiliations(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		wantKey string
+		wantFlg string
+		wantErr bool
+	}{
+		{"empty defaults to owner", "", "owner", "owner", false},
+		{"owner only", "owner", "owner", "owner", false},
+		{"all shorthand", "all", "all", "all", false},
+		{"collaborator only", "collaborator", "collaborator", "collaborator", false},
+		{"dedup and sort", "owner, collaborator, OWNER", "collaborator-owner", "collaborator,owner", false},
+		{"all plus owner normalizes to all", "owner,all", "all", "all", false},
+		{"unsupported value", "admin", "", "", true},
+		{"only commas", " , , ", "", "", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := cmd.ParseAffiliations(tt.input)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ParseAffiliations(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			if key := cmd.FormatAffiliationsKey(got); key != tt.wantKey {
+				t.Errorf("FormatAffiliationsKey(%v) = %q, want %q", got, key, tt.wantKey)
+			}
+			if flg := cmd.FormatAffiliationsFlag(got); flg != tt.wantFlg {
+				t.Errorf("FormatAffiliationsFlag(%v) = %q, want %q", got, flg, tt.wantFlg)
+			}
+		})
+	}
+}
+
+func TestToggleAffiliations(t *testing.T) {
+	if got := cmd.ToggleAffiliations("owner"); got != "all" {
+		t.Errorf("ToggleAffiliations(owner) = %q, want all", got)
+	}
+	if got := cmd.ToggleAffiliations("all"); got != "owner" {
+		t.Errorf("ToggleAffiliations(all) = %q, want owner", got)
+	}
+	if got := cmd.ToggleAffiliations("collaborator"); got != "owner" {
+		t.Errorf("ToggleAffiliations(collaborator) = %q, want owner", got)
+	}
 }

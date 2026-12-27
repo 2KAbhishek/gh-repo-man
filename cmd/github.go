@@ -1,16 +1,128 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
 
 var ExecCommand = exec.Command
+
+const graphQLReposQueryTemplate = `query($first: Int!, $endCursor: String) {
+  viewer {
+    repositories(
+      first: $first
+      after: $endCursor
+      affiliations: [%s]
+      orderBy: {field: UPDATED_AT, direction: DESC}
+    ) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        name
+        description
+        url
+        stargazerCount
+        forkCount
+        watchers { totalCount }
+        issues(states: OPEN) { totalCount }
+        owner { login }
+        createdAt
+        updatedAt
+        diskUsage
+        homepageUrl
+        isFork
+        isArchived
+        isPrivate
+        isTemplate
+        repositoryTopics(first: 20) { nodes { topic { name } } }
+        primaryLanguage { name }
+      }
+    }
+  }
+}`
+
+type graphQLRepoNode struct {
+	Name           string    `json:"name"`
+	Description    string    `json:"description"`
+	URL            string    `json:"url"`
+	StargazerCount int       `json:"stargazerCount"`
+	ForkCount      int       `json:"forkCount"`
+	Watchers       Count     `json:"watchers"`
+	Issues         Count     `json:"issues"`
+	Owner          Owner     `json:"owner"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+	DiskUsage      int       `json:"diskUsage"`
+	HomepageURL    string    `json:"homepageUrl"`
+	IsFork         bool      `json:"isFork"`
+	IsArchived     bool      `json:"isArchived"`
+	IsPrivate      bool      `json:"isPrivate"`
+	IsTemplate     bool      `json:"isTemplate"`
+	Topics         struct {
+		Nodes []struct {
+			Topic Topic `json:"topic"`
+		} `json:"nodes"`
+	} `json:"repositoryTopics"`
+	PrimaryLanguage *Language `json:"primaryLanguage"`
+}
+
+type graphQLReposResponse struct {
+	Data struct {
+		Viewer struct {
+			Repositories struct {
+				PageInfo struct {
+					HasNextPage bool   `json:"hasNextPage"`
+					EndCursor   string `json:"endCursor"`
+				} `json:"pageInfo"`
+				Nodes []graphQLRepoNode `json:"nodes"`
+			} `json:"repositories"`
+		} `json:"viewer"`
+	} `json:"data"`
+	Errors []struct {
+		Message string `json:"message"`
+	} `json:"errors"`
+}
+
+func (n graphQLRepoNode) toRepo() Repo {
+	topics := make([]Topic, len(n.Topics.Nodes))
+	for i, item := range n.Topics.Nodes {
+		topics[i] = item.Topic
+	}
+	var lang Language
+	if n.PrimaryLanguage != nil {
+		lang = *n.PrimaryLanguage
+	}
+	return Repo{
+		Name:            n.Name,
+		Description:     n.Description,
+		HTMLURL:         n.URL,
+		StargazerCount:  n.StargazerCount,
+		ForkCount:       n.ForkCount,
+		Watchers:        n.Watchers,
+		Issues:          n.Issues,
+		Owner:           n.Owner,
+		CreatedAt:       n.CreatedAt,
+		UpdatedAt:       n.UpdatedAt,
+		DiskUsage:       n.DiskUsage,
+		HomepageURL:     n.HomepageURL,
+		IsFork:          n.IsFork,
+		IsArchived:      n.IsArchived,
+		IsPrivate:       n.IsPrivate,
+		IsTemplate:      n.IsTemplate,
+		Topics:          topics,
+		PrimaryLanguage: lang,
+	}
+}
 
 // ValidateUsername ensures username is safe and follows GitHub rules
 func ValidateUsername(username string) error {
@@ -37,91 +149,240 @@ func ValidateUsername(username string) error {
 	return nil
 }
 
-// GetRepos fetches repositories for a user with stale-while-revalidate caching for instant startup
+// ValidateAffiliationsForUser validates affiliations and rejects non-owner affiliations for other users.
+func ValidateAffiliationsForUser(user, affiliations string) ([]string, error) {
+	parsed, err := ParseAffiliations(affiliations)
+	if err != nil {
+		return nil, err
+	}
+	if user != "" && IncludesNonOwnerAffiliation(parsed) {
+		return nil, fmt.Errorf("affiliations (%s) are only supported for the authenticated user, not %s",
+			FormatAffiliationsFlag(parsed), GetUserContext(user))
+	}
+	return parsed, nil
+}
+
+// GetRepos fetches repositories for a user using the configured affiliations.
 func GetRepos(user string) ([]Repo, error) {
+	return GetReposForAffiliations(user, Affiliations)
+}
+
+// GetReposForAffiliations fetches repositories with stale-while-revalidate caching isolated by affiliation.
+func GetReposForAffiliations(user, affiliations string) ([]Repo, error) {
+	if err := ValidateUsername(user); err != nil {
+		return nil, fmt.Errorf("invalid username: %w", err)
+	}
+	parsed, err := ValidateAffiliationsForUser(user, affiliations)
+	if err != nil {
+		return nil, err
+	}
+	normalized := FormatAffiliationsFlag(parsed)
+
 	if RefreshCache {
-		return forceFetchRepos(user)
+		return forceFetchReposForAffiliations(user, parsed, normalized)
 	}
 
-	cachedRepos, loadErr := LoadReposFromCache(user)
+	cachedRepos, loadErr := LoadReposFromCacheForAffiliations(user, normalized)
 	if loadErr == nil && len(cachedRepos) > 0 {
+		execFn := ExecCommand
+		limit := parseRepoLimit()
 		// Always rehydrate cache in background on startup for instant UI responsiveness
-		go func(u string) {
+		go func(u, aff string, parsedAff []string, run execFunc, repoLimit int) {
 			ctx, cancel := context.WithTimeout(context.Background(), DefaultContextTimeout)
 			defer cancel()
-			if repos, err := GetReposWithContext(ctx, u); err == nil {
-				_ = SaveReposToCache(u, repos)
+			if repos, err := fetchReposForValidated(ctx, u, parsedAff, run, repoLimit); err == nil {
+				_ = SaveReposToCacheForAffiliations(u, aff, repos)
 			}
-		}(user)
+		}(user, normalized, parsed, execFn, limit)
 		return cachedRepos, nil
 	}
 
-	return forceFetchRepos(user)
+	return forceFetchReposForAffiliations(user, parsed, normalized)
 }
 
-func forceFetchRepos(user string) ([]Repo, error) {
+type execFunc func(name string, arg ...string) *exec.Cmd
+
+func forceFetchReposForAffiliations(user string, parsed []string, normalized string) ([]Repo, error) {
 	fmt.Fprintf(os.Stderr, "%s Loading repositories...\n", GetIcon("info"))
 
 	ctx, cancel := context.WithTimeout(context.Background(), DefaultContextTimeout)
 	defer cancel()
-	repos, err := GetReposWithContext(ctx, user)
+	repos, err := fetchReposForValidated(ctx, user, parsed, ExecCommand, parseRepoLimit())
 	if err != nil {
 		return nil, err
 	}
 
-	if err := SaveReposToCache(user, repos); err != nil {
+	if err := SaveReposToCacheForAffiliations(user, normalized, repos); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: Failed to save repos to cache: %v\n", err)
 	}
 
 	return repos, nil
 }
 
-// GetReposWithContext fetches repositories with context support for cancellation
+// GetReposWithContext fetches repositories with context support for cancellation.
 func GetReposWithContext(ctx context.Context, user string) ([]Repo, error) {
+	return GetReposWithAffiliationsContext(ctx, user, Affiliations)
+}
+
+// GetReposWithAffiliationsContext fetches repositories for the given user and affiliations.
+func GetReposWithAffiliationsContext(ctx context.Context, user, affiliations string) ([]Repo, error) {
 	if err := ValidateUsername(user); err != nil {
 		return nil, fmt.Errorf("invalid username: %w", err)
 	}
+	parsed, err := ValidateAffiliationsForUser(user, affiliations)
+	if err != nil {
+		return nil, err
+	}
+	return fetchReposForValidated(ctx, user, parsed, ExecCommand, parseRepoLimit())
+}
 
-	cmd := ExecCommand("gh", buildRepoListArgs(user)...)
+func fetchReposForValidated(ctx context.Context, user string, parsed []string, execFn execFunc, limit int) ([]Repo, error) {
+	if user == "" && IncludesNonOwnerAffiliation(parsed) {
+		return fetchReposGraphQL(ctx, parsed, execFn, limit)
+	}
+
+	return fetchReposCLI(ctx, user, execFn)
+}
+
+func runGhCommandWithContext(ctx context.Context, execFn execFunc, args ...string) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("operation cancelled: %w", err)
+	}
+
+	cmd := execFn("gh", args...)
 	if len(cmd.Env) == 0 {
 		cmd.Env = os.Environ()
 	}
 	cmd.Env = append(cmd.Env, "GH_PROMPT_DISABLED=1")
 
-	type result struct {
-		output []byte
-		err    error
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Start(); err != nil {
+		return nil, err
 	}
 
-	resultChan := make(chan result, 1)
+	waitCh := make(chan error, 1)
 	go func() {
-		out, err := cmd.Output()
-		resultChan <- result{output: out, err: err}
+		waitCh <- cmd.Wait()
 	}()
 
 	select {
 	case <-ctx.Done():
 		if cmd.Process != nil {
-			if killErr := cmd.Process.Kill(); killErr != nil {
+			if killErr := cmd.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
 				fmt.Fprintf(os.Stderr, "Warning: Failed to kill process: %v\n", killErr)
 			}
 		}
+		<-waitCh
 		return nil, fmt.Errorf("operation cancelled: %w", ctx.Err())
-	case res := <-resultChan:
-		if res.err != nil {
-			if exitError, ok := res.err.(*exec.ExitError); ok {
-				return nil, fmt.Errorf("failed to fetch repositories for %s: %s", GetUserContext(user), string(exitError.Stderr))
+	case err := <-waitCh:
+		if err != nil {
+			if exitError, ok := err.(*exec.ExitError); ok {
+				exitError.Stderr = stderr.Bytes()
 			}
-			return nil, fmt.Errorf("failed to execute gh repo list command: %w", res.err)
+			return nil, err
 		}
-
-		var repos []Repo
-		if err := json.Unmarshal(res.output, &repos); err != nil {
-			return nil, fmt.Errorf("failed to parse GitHub API response: %w", err)
-		}
-
-		return repos, nil
+		return stdout.Bytes(), nil
 	}
+}
+
+func fetchReposCLI(ctx context.Context, user string, execFn execFunc) ([]Repo, error) {
+	out, err := runGhCommandWithContext(ctx, execFn, buildRepoListArgs(user)...)
+	if err != nil {
+		if exitError, ok := err.(*exec.ExitError); ok {
+			return nil, fmt.Errorf("failed to fetch repositories for %s: %s", GetUserContext(user), string(exitError.Stderr))
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("failed to execute gh repo list command: %w", err)
+	}
+
+	var repos []Repo
+	if err := json.Unmarshal(out, &repos); err != nil {
+		return nil, fmt.Errorf("failed to parse GitHub API response: %w", err)
+	}
+
+	return repos, nil
+}
+
+func parseRepoLimit() int {
+	limitStr := config.Performance.RepoLimit
+	if limitStr == "" {
+		limitStr = DefaultRepoLimit
+	}
+	limit, err := strconv.Atoi(limitStr)
+	if err != nil || limit <= 0 {
+		fallback, _ := strconv.Atoi(DefaultRepoLimit)
+		return fallback
+	}
+	return limit
+}
+
+func buildGraphQLReposArgs(affiliations []string, pageSize int, endCursor string) []string {
+	enumValues := make([]string, len(affiliations))
+	for i, aff := range affiliations {
+		enumValues[i] = strings.ToUpper(aff)
+	}
+	query := fmt.Sprintf(graphQLReposQueryTemplate, strings.Join(enumValues, ", "))
+	args := []string{
+		"api", "graphql",
+		"-f", "query=" + query,
+		"-F", fmt.Sprintf("first=%d", pageSize),
+	}
+	if endCursor != "" {
+		args = append(args, "-f", "endCursor="+endCursor)
+	}
+	return args
+}
+
+func fetchReposGraphQL(ctx context.Context, affiliations []string, execFn execFunc, limit int) ([]Repo, error) {
+	var repos []Repo
+	endCursor := ""
+
+	for len(repos) < limit {
+		pageSize := GraphQLPageSize
+		if remaining := limit - len(repos); remaining < pageSize {
+			pageSize = remaining
+		}
+
+		args := buildGraphQLReposArgs(affiliations, pageSize, endCursor)
+		out, err := runGhCommandWithContext(ctx, execFn, args...)
+		if err != nil {
+			if exitError, ok := err.(*exec.ExitError); ok {
+				return nil, fmt.Errorf("failed to fetch repositories for current user: %s", string(exitError.Stderr))
+			}
+			if ctx.Err() != nil {
+				return nil, err
+			}
+			return nil, fmt.Errorf("failed to execute gh api graphql command: %w", err)
+		}
+
+		var resp graphQLReposResponse
+		if err := json.Unmarshal(out, &resp); err != nil {
+			return nil, fmt.Errorf("failed to parse GitHub GraphQL response: %w", err)
+		}
+
+		conn := resp.Data.Viewer.Repositories
+		if len(resp.Errors) > 0 && len(conn.Nodes) == 0 {
+			return nil, fmt.Errorf("GitHub GraphQL error: %s", resp.Errors[0].Message)
+		}
+		if len(conn.Nodes) == 0 {
+			break
+		}
+		for _, node := range conn.Nodes {
+			repos = append(repos, node.toRepo())
+		}
+
+		if !conn.PageInfo.HasNextPage || conn.PageInfo.EndCursor == "" {
+			break
+		}
+		endCursor = conn.PageInfo.EndCursor
+	}
+
+	return repos, nil
 }
 
 // GetCurrentUsername fetches the current authenticated user's username
