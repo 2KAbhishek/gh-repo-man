@@ -529,8 +529,12 @@ func RenderReadmePreview(repoFullName string) string {
 
 // FormatReadmeOutput renders markdown with bat when installed, falling back to plain text.
 func FormatReadmeOutput(content string) string {
+	const maxLines = 400
+	if lines := strings.Split(content, "\n"); len(lines) > maxLines {
+		content = strings.Join(lines[:maxLines], "\n") + "\n"
+	}
 	if batPath, err := exec.LookPath("bat"); err == nil && batPath != "" {
-		cmd := exec.Command(batPath, "--language=markdown", "--color=always", "--style=plain", "--paging=never")
+		cmd := exec.Command(batPath, "--language=markdown", "--color=always", "--style=plain", "--paging=never", "--line-range=:400")
 		cmd.Stdin = strings.NewReader(content)
 		var out bytes.Buffer
 		cmd.Stdout = &out
