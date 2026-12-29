@@ -193,7 +193,7 @@ func interactiveKeyHints(user string, includeReadme bool) []string {
 	return keys
 }
 
-// BuildInteractiveFooter returns the keybind hint line for fzf --footer (0.63+).
+// BuildInteractiveFooter returns the keybind hint line for fzf --footer (0.77+).
 func BuildInteractiveFooter(user string, includeReadme bool) string {
 	return strings.Join(interactiveKeyHints(user, includeReadme), " ")
 }

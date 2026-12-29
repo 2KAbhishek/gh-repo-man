@@ -550,26 +550,10 @@ func BuildFzfHeader(user, affiliations string) string {
 }
 
 const (
-	minFzfPreviewLabelMajor       = 0
-	minFzfPreviewLabelMinor       = 35
-	minFzfReloadSyncMajor         = 0
-	minFzfReloadSyncMinor         = 36
-	minFzfTransformMajor          = 0
-	minFzfTransformMinor          = 45
-	minFzfHighlightMajor          = 0
-	minFzfHighlightMinor          = 52
-	minFzfGhostMajor              = 0
-	minFzfGhostMinor              = 61
-	minFzfFooterMajor             = 0
-	minFzfFooterMinor             = 63
-	minFzfClickFooterMajor        = 0
-	minFzfClickFooterMinor        = 65
-	minFzfIDNthMajor              = 0
-	minFzfIDNthMinor              = 71
-	minFzfFooterBorderInlineMajor = 0
-	minFzfFooterBorderInlineMinor = 72
-	minFzfPreview2Major           = 0
-	minFzfPreview2Minor           = 77
+	minFzfTransformMajor = 0
+	minFzfTransformMinor = 45
+	minFzfEnhancedMajor  = 0
+	minFzfEnhancedMinor  = 77
 
 	fzfPreviewLabelIcon = ""
 	fzfReadmeLabelIcon  = "󰈙"
@@ -581,18 +565,10 @@ const (
 	fzfLegacyColors     = "hl:reverse,hl+:bold:reverse"
 )
 
-// FzfCapabilities captures version-gated fzf features detected from `fzf --version`.
+// FzfCapabilities captures the two-tier fzf feature gates detected from `fzf --version`.
 type FzfCapabilities struct {
-	PreviewLabel       bool // 0.35+ (--preview-label)
-	ReloadSync         bool // 0.36+ (reload-sync)
-	Transform          bool // 0.45+ (transform)
-	Highlight          bool // 0.52+ (--highlight-line, selected-hl)
-	Ghost              bool // 0.61+ (--ghost)
-	Footer             bool // 0.63+ (--footer, bg-transform-preview-label)
-	ClickFooter        bool // 0.65+ (click-footer)
-	IDNth              bool // 0.71+ (--track --id-nth=1)
-	FooterBorderInline bool // 0.72+ (--footer-border=inline; line on 0.63-0.71)
-	Preview2           bool // 0.77+ (--preview2, hl-bg, restore-excluded)
+	Transform bool // 0.45+ (transform)
+	Enhanced  bool // 0.77+ (all new interactive/preview enhancements)
 }
 
 func fzfVersionOutput() string {
@@ -603,48 +579,16 @@ func fzfVersionOutput() string {
 	return string(out)
 }
 
-// DetectFzfCapabilities evaluates all supported feature gates from `fzf --version` output.
+// DetectFzfCapabilities evaluates the two-tier feature gates from `fzf --version` output.
 func DetectFzfCapabilities(versionOutput string) FzfCapabilities {
 	return FzfCapabilities{
-		PreviewLabel:       isFzfVersionAtLeast(versionOutput, minFzfPreviewLabelMajor, minFzfPreviewLabelMinor),
-		ReloadSync:         isFzfVersionAtLeast(versionOutput, minFzfReloadSyncMajor, minFzfReloadSyncMinor),
-		Transform:          isFzfVersionAtLeast(versionOutput, minFzfTransformMajor, minFzfTransformMinor),
-		Highlight:          isFzfVersionAtLeast(versionOutput, minFzfHighlightMajor, minFzfHighlightMinor),
-		Ghost:              isFzfVersionAtLeast(versionOutput, minFzfGhostMajor, minFzfGhostMinor),
-		Footer:             isFzfVersionAtLeast(versionOutput, minFzfFooterMajor, minFzfFooterMinor),
-		ClickFooter:        isFzfVersionAtLeast(versionOutput, minFzfClickFooterMajor, minFzfClickFooterMinor),
-		IDNth:              isFzfVersionAtLeast(versionOutput, minFzfIDNthMajor, minFzfIDNthMinor),
-		FooterBorderInline: isFzfVersionAtLeast(versionOutput, minFzfFooterBorderInlineMajor, minFzfFooterBorderInlineMinor),
-		Preview2:           isFzfVersionAtLeast(versionOutput, minFzfPreview2Major, minFzfPreview2Minor),
+		Transform: isFzfVersionAtLeast(versionOutput, minFzfTransformMajor, minFzfTransformMinor),
+		Enhanced:  isFzfVersionAtLeast(versionOutput, minFzfEnhancedMajor, minFzfEnhancedMinor),
 	}
-}
-
-func SupportsFzfReloadSync() bool {
-	return isFzfVersionAtLeast(fzfVersionOutput(), minFzfReloadSyncMajor, minFzfReloadSyncMinor)
 }
 
 func SupportsFzfTransform() bool {
 	return isFzfVersionAtLeast(fzfVersionOutput(), minFzfTransformMajor, minFzfTransformMinor)
-}
-
-func SupportsFzfGhost() bool {
-	return isFzfVersionAtLeast(fzfVersionOutput(), minFzfGhostMajor, minFzfGhostMinor)
-}
-
-func SupportsFzfFooter() bool {
-	return isFzfVersionAtLeast(fzfVersionOutput(), minFzfFooterMajor, minFzfFooterMinor)
-}
-
-func SupportsFzfClickFooter() bool {
-	return isFzfVersionAtLeast(fzfVersionOutput(), minFzfClickFooterMajor, minFzfClickFooterMinor)
-}
-
-func SupportsFzfIDNth() bool {
-	return isFzfVersionAtLeast(fzfVersionOutput(), minFzfIDNthMajor, minFzfIDNthMinor)
-}
-
-func SupportsFzfPreview2() bool {
-	return isFzfVersionAtLeast(fzfVersionOutput(), minFzfPreview2Major, minFzfPreview2Minor)
 }
 
 // IsFzfVersionAtLeast reports whether fzf --version output is at least minMajor.minMinor.
@@ -700,7 +644,7 @@ func HasFzfColorConfig(defaultOpts, defaultOptsFile string) bool {
 }
 
 func defaultFzfColorArg(caps FzfCapabilities) string {
-	if caps.Highlight {
+	if caps.Enhanced {
 		return "--color=" + fzfDefaultColors
 	}
 	return "--color=" + fzfLegacyColors
@@ -730,15 +674,15 @@ func BuildInteractiveBindingsWithCapabilities(user, stateFile string, state Inte
 		keyCycleBinding{key: "ctrl-x", field: CycleFieldType},
 	)
 
-	reloadAction := reloadActionName(caps.ReloadSync)
+	reloadAction := reloadActionName(caps.Enhanced)
 	args := make([]string, 0, len(bindings)*2)
 	for _, b := range bindings {
 		opts := reloadOptions{
 			user:         user,
 			affiliations: state.Affiliations,
 			stateFile:    stateFile,
-			reloadSync:   caps.ReloadSync,
-			splitFooter:  caps.Footer,
+			reloadSync:   caps.Enhanced,
+			splitFooter:  caps.Enhanced,
 		}
 		var action string
 		if caps.Transform {
@@ -769,24 +713,28 @@ func BuildFzfArgs(user string, state InteractiveState, stateFile string, caps Fz
 	args := []string{
 		"--multi",
 		"--preview", previewCmd,
-		"--bind", "ctrl-r:" + reloadActionName(caps.ReloadSync) + "(" + reloadCmd + ")",
+		"--bind", "ctrl-r:" + reloadActionName(caps.Enhanced) + "(" + reloadCmd + ")",
 	}
 
-	if caps.Highlight {
-		args = append(args, "--highlight-line")
-	}
 	if !hasColorConfig {
 		args = append(args, defaultFzfColorArg(caps))
 	}
-	if caps.Ghost {
-		args = append(args, "--ghost="+fzfGhostText)
-	}
-	if caps.IDNth {
-		args = append(args, "--track", "--id-nth=1")
+
+	if caps.Enhanced {
+		args = append(args,
+			"--highlight-line",
+			"--ghost="+fzfGhostText,
+			"--track", "--id-nth=1",
+			"--preview-label="+fzfPreviewLabel,
+			"--bind", fmt.Sprintf(`focus:bg-transform-preview-label:printf " %s %%s \n" {}`, fzfPreviewLabelIcon),
+		)
 	}
 
 	args = append(args, buildFzfHeaderFooterArgs(user, state, stateFile, caps)...)
-	args = append(args, buildFzfPreview2Args(user, state, stateFile, caps)...)
+
+	if caps.Enhanced {
+		args = append(args, buildFzfPreview2Args(user, state, stateFile)...)
+	}
 
 	if stateFile != "" {
 		args = append(args, BuildInteractiveBindingsWithCapabilities(user, stateFile, state, caps)...)
@@ -795,50 +743,24 @@ func BuildFzfArgs(user string, state InteractiveState, stateFile string, caps Fz
 	return args
 }
 
-func footerBorderArg(caps FzfCapabilities) string {
-	if caps.FooterBorderInline {
-		return "--footer-border=inline"
-	}
-	return "--footer-border=line"
-}
-
 func buildFzfHeaderFooterArgs(user string, state InteractiveState, stateFile string, caps FzfCapabilities) []string {
-	if caps.Footer && stateFile != "" {
-		args := []string{
+	if caps.Enhanced && stateFile != "" {
+		return []string{
 			"--header", BuildInteractiveStateHeader(user, state),
-			"--footer", BuildInteractiveFooter(user, caps.Preview2),
-			footerBorderArg(caps),
-			"--bind", fmt.Sprintf(`focus:bg-transform-preview-label:printf " %s %%s \n" {}`, fzfPreviewLabelIcon),
+			"--footer", BuildInteractiveFooter(user, true),
+			"--footer-border=inline",
+			"--bind", "click-footer:transform:" + buildClickFooterCommand(user, true),
 		}
-		if caps.PreviewLabel {
-			args = append(args, "--preview-label="+fzfPreviewLabel)
-		}
-		if caps.ClickFooter {
-			args = append(args, "--bind", "click-footer:transform:"+buildClickFooterCommand(user, caps.Preview2))
-		}
-		return args
 	}
 
 	header := BuildFzfHeader(user, state.Affiliations)
 	if stateFile != "" {
 		header = BuildInteractiveHeader(user, state)
 	}
-	args := []string{"--header", header}
-	if caps.PreviewLabel {
-		args = append(args, "--preview-label="+fzfPreviewLabel)
-	}
-	if caps.Footer {
-		args = append(args,
-			"--bind", fmt.Sprintf(`focus:bg-transform-preview-label:printf " %s %%s \n" {}`, fzfPreviewLabelIcon),
-		)
-	}
-	return args
+	return []string{"--header", header}
 }
 
-func buildFzfPreview2Args(user string, state InteractiveState, stateFile string, caps FzfCapabilities) []string {
-	if !caps.Preview2 {
-		return nil
-	}
+func buildFzfPreview2Args(user string, state InteractiveState, stateFile string) []string {
 	return []string{
 		"--preview2", buildPreview2Command(user, state.Affiliations, stateFile),
 		"--preview2-window=" + fzfPreview2Window,

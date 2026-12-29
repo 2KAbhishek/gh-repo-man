@@ -149,15 +149,15 @@ gh repo-man --dir ~/workspace/projects
 - Press `Ctrl+s` to cycle sort order (`updated`, `stars`, `name`, `created`, `forks`, `issues`, `size`, `language`)
 - Press `Ctrl+l` to cycle primary language filter (from available repositories)
 - Press `Ctrl+x` to cycle repository type filter (`all`, `private`, `forked`, `archived`, `template`)
-- Press `Ctrl+r` to refresh the repository list live from GitHub (`reload-sync` on `fzf 0.36+`)
+- Press `Ctrl+r` to refresh the repository list live from GitHub (`reload-sync` on `fzf 0.77+`)
 - Press `Ctrl+v` to toggle the secondary README preview pane (`fzf 0.77+`)
 - Press `Enter` to clone selected repositories
 - View repository metadata in the primary preview pane and cached README content in the secondary pane (`fzf 0.77+`)
-- Click shortcuts in the footer (`o:scope`, `s:sort`, `l:lang`, `x:type`, `r:reload`, `v:readme`) on `fzf 0.65+`
+- Click shortcuts in the footer (`o:scope`, `s:sort`, `l:lang`, `x:type`, `r:reload`, `v:readme`) on `fzf 0.77+`
 
 > Note: When browsing collaborator or organization repositories, entries are displayed as `owner/name` to avoid name collisions. Keep `per_user_dir: true` (the default) so identically named repositories clone into separate subdirectories.
 >
-> Note: README previews are cached under `${XDG_CACHE_HOME:-$HOME/.cache}/gh-repo-man/readmes/` (controlled by `performance.cache.readme`, defaulting to `1h` when unset). On `fzf 0.77+`, set `ui.show_readme_in_preview: false` if you previously enabled it to avoid duplicating the README in the Metadata pane. On `fzf 0.71+`, `--track --id-nth=1` preserves your cursor and `--multi` selections across sort, filter, and refresh reloads. Default highlight colors (`hl:reverse,hl+:bold:reverse,selected-hl:reverse`) are only applied when neither `FZF_DEFAULT_OPTS` nor `FZF_DEFAULT_OPTS_FILE` sets `--color`.
+> Note: README previews are cached under `${XDG_CACHE_HOME:-$HOME/.cache}/gh-repo-man/readmes/` (controlled by `performance.cache.readme`, defaulting to `1h` when unset). On `fzf 0.77+`, set `ui.show_readme_in_preview: false` if you previously enabled it to avoid duplicating the README in the Metadata pane. On `fzf 0.77+`, `--track --id-nth=1` preserves your cursor and `--multi` selections across sort, filter, and refresh reloads. Default highlight colors (`hl:reverse,hl+:bold:reverse,selected-hl:reverse`) are only applied when neither `FZF_DEFAULT_OPTS` nor `FZF_DEFAULT_OPTS_FILE` sets `--color`.
 
 ## 🏗️ What's Next
 

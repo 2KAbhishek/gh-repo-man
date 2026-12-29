@@ -20,26 +20,13 @@ func TestIsFzfVersionAtLeast(t *testing.T) {
 		minMinor int
 		want     bool
 	}{
-		{"empty", "", 0, 36, false},
-		{"malformed", "not-a-version", 0, 36, false},
-		{"single component", "1", 0, 36, false},
-		{"below reload-sync", "0.35.1 (abcd)", 0, 36, false},
-		{"exact reload-sync", "0.36.0 (abcd)", 0, 36, true},
+		{"empty", "", 0, 45, false},
+		{"malformed", "not-a-version", 0, 45, false},
+		{"single component", "1", 0, 45, false},
 		{"below transform", "0.44.9", 0, 45, false},
 		{"exact transform", "0.45.0", 0, 45, true},
-		{"below preview-label", "0.34.9", 0, 35, false},
-		{"exact preview-label", "0.35.0", 0, 35, true},
-		{"below highlight", "0.51.9", 0, 52, false},
-		{"exact highlight", "0.52.0", 0, 52, true},
-		{"exact ghost", "0.61.0 (xyz)", 0, 61, true},
-		{"below ghost", "0.60.3", 0, 61, false},
-		{"exact footer", "0.63.0", 0, 63, true},
-		{"exact click-footer", "0.65.0", 0, 65, true},
-		{"exact id-nth", "0.71.0", 0, 71, true},
-		{"below footer-border-inline", "0.71.9", 0, 72, false},
-		{"exact footer-border-inline", "0.72.0", 0, 72, true},
-		{"below preview2", "0.76.9", 0, 77, false},
-		{"exact preview2", "0.77.0 (d93e5f50)", 0, 77, true},
+		{"below enhanced", "0.76.9", 0, 77, false},
+		{"exact enhanced", "0.77.0 (d93e5f50)", 0, 77, true},
 		{"v prefix", "v0.77.0", 0, 77, true},
 		{"higher major", "1.0.0", 0, 77, true},
 	}
@@ -54,22 +41,26 @@ func TestIsFzfVersionAtLeast(t *testing.T) {
 }
 
 func TestDetectFzfCapabilities(t *testing.T) {
-	old := cmd.DetectFzfCapabilities("0.30.0")
-	if old.PreviewLabel || old.ReloadSync || old.Transform || old.Highlight || old.Ghost || old.Footer || old.ClickFooter || old.IDNth || old.FooterBorderInline || old.Preview2 {
-		t.Errorf("expected no capabilities for 0.30.0, got %+v", old)
+	tests := []struct {
+		name    string
+		version string
+		want    cmd.FzfCapabilities
+	}{
+		{"legacy below 0.45", "0.30.0", cmd.FzfCapabilities{Transform: false, Enhanced: false}},
+		{"just below 0.45", "0.44.9", cmd.FzfCapabilities{Transform: false, Enhanced: false}},
+		{"transform tier 0.45", "0.45.0", cmd.FzfCapabilities{Transform: true, Enhanced: false}},
+		{"between tiers 0.68", "0.68.0", cmd.FzfCapabilities{Transform: true, Enhanced: false}},
+		{"just below enhanced 0.76.9", "0.76.9", cmd.FzfCapabilities{Transform: true, Enhanced: false}},
+		{"enhanced tier 0.77", "0.77.0 (d93e5f50)", cmd.FzfCapabilities{Transform: true, Enhanced: true}},
+		{"higher major 1.0", "1.0.0", cmd.FzfCapabilities{Transform: true, Enhanced: true}},
 	}
 
-	mid := cmd.DetectFzfCapabilities("0.64.0")
-	if !mid.PreviewLabel || !mid.ReloadSync || !mid.Transform || !mid.Highlight || !mid.Ghost || !mid.Footer {
-		t.Errorf("expected preview-label..footer for 0.64.0, got %+v", mid)
-	}
-	if mid.ClickFooter || mid.IDNth || mid.FooterBorderInline || mid.Preview2 {
-		t.Errorf("did not expect click-footer..preview2 for 0.64.0, got %+v", mid)
-	}
-
-	latest := cmd.DetectFzfCapabilities("0.77.0 (d93e5f50)")
-	if !latest.PreviewLabel || !latest.ReloadSync || !latest.Transform || !latest.Highlight || !latest.Ghost || !latest.Footer || !latest.ClickFooter || !latest.IDNth || !latest.FooterBorderInline || !latest.Preview2 {
-		t.Errorf("expected all capabilities for 0.77.0, got %+v", latest)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := cmd.DetectFzfCapabilities(tt.version); got != tt.want {
+				t.Errorf("DetectFzfCapabilities(%q) = %+v, want %+v", tt.version, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -238,19 +229,24 @@ func TestBuildFzfArgs(t *testing.T) {
 		}
 	})
 
-	t.Run("fzf 0.68 uses --footer-border=line instead of inline", func(t *testing.T) {
+	t.Run("fzf 0.68 enables transform only without 0.77 enhancements", func(t *testing.T) {
 		caps := cmd.DetectFzfCapabilities("0.68.0")
 		args := cmd.BuildFzfArgs("", state, "/tmp/state.json", caps, false)
 		joined := strings.Join(args, "\n")
 
-		if !strings.Contains(joined, "--footer-border=line") {
-			t.Errorf("expected --footer-border=line on 0.68.0, got:\n%s", joined)
+		if !strings.Contains(joined, "transform(") {
+			t.Errorf("expected transform( on 0.68.0, got:\n%s", joined)
 		}
-		if strings.Contains(joined, "--footer-border=inline") {
-			t.Errorf("did not expect --footer-border=inline on 0.68.0, got:\n%s", joined)
+		if !strings.Contains(joined, "--color=hl:reverse,hl+:bold:reverse") {
+			t.Errorf("expected legacy color flag on 0.68.0, got:\n%s", joined)
 		}
-		if strings.Contains(joined, "--preview2") || strings.Contains(joined, "--id-nth=") {
-			t.Errorf("did not expect preview2 or id-nth on 0.68.0, got:\n%s", joined)
+		if strings.Contains(joined, "selected-hl") {
+			t.Errorf("did not expect selected-hl on 0.68.0, got:\n%s", joined)
+		}
+		for _, unwanted := range []string{"--highlight-line", "--ghost=", "--footer", "--preview-label", "bg-transform-preview-label", "--track", "--id-nth=", "--preview2", "reload-sync", "--split-footer", "click-footer", "ctrl-v:toggle-preview2"} {
+			if strings.Contains(joined, unwanted) {
+				t.Errorf("did not expect %q on 0.68.0, got:\n%s", unwanted, joined)
+			}
 		}
 	})
 }
