@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -167,20 +168,90 @@ func formatFilterLabel(value, emptyLabel string) string {
 	return value
 }
 
-// BuildInteractiveHeader returns a compact fzf header with active state first and Ctrl shown once.
-func BuildInteractiveHeader(user string, state InteractiveState) string {
+// BuildInteractiveStateHeader returns only the active filter and sort state for use with a separate footer.
+func BuildInteractiveStateHeader(user string, state InteractiveState) string {
 	var stateParts []string
-	keys := []string{"s:sort", "l:lang", "x:type", "r:reload"}
 	if user == "" {
 		stateParts = append(stateParts, formatScopeLabel(state.Affiliations))
-		keys = append([]string{"o:scope"}, keys...)
 	}
 	stateParts = append(stateParts,
 		formatFilterLabel(state.SortBy, labelUpdated),
 		"l:"+formatFilterLabel(state.Language, labelAll),
 		"t:"+formatFilterLabel(state.RepoType, labelAll),
 	)
-	return strings.Join(stateParts, " · ") + " | Ctrl: " + strings.Join(keys, " ")
+	return strings.Join(stateParts, " · ")
+}
+
+func interactiveKeyHints(user string, includeReadme bool) []string {
+	keys := []string{"s:sort", "l:lang", "x:type", "r:reload"}
+	if user == "" {
+		keys = append([]string{"o:scope"}, keys...)
+	}
+	if includeReadme {
+		keys = append(keys, "v:readme")
+	}
+	return keys
+}
+
+// BuildInteractiveFooter returns the keybind hint line for fzf --footer (0.63+).
+func BuildInteractiveFooter(user string, includeReadme bool) string {
+	return strings.Join(interactiveKeyHints(user, includeReadme), " ")
+}
+
+// BuildInteractiveHeader returns a compact fzf header with active state first and Ctrl shown once.
+func BuildInteractiveHeader(user string, state InteractiveState) string {
+	keys := interactiveKeyHints(user, false)
+	return BuildInteractiveStateHeader(user, state) + " | Ctrl: " + strings.Join(keys, " ")
+}
+
+func footerHintKey(hint string) string {
+	switch hint {
+	case "o:scope":
+		return "ctrl-o"
+	case "s:sort":
+		return "ctrl-s"
+	case "l:lang":
+		return "ctrl-l"
+	case "x:type":
+		return "ctrl-x"
+	case "r:reload":
+		return "ctrl-r"
+	case "v:readme":
+		return "ctrl-v"
+	default:
+		return ""
+	}
+}
+
+// ResolveClickFooterAction maps an fzf click-footer word or 1-based column to a trigger(...) action.
+func ResolveClickFooterAction(user string, includeReadme bool, word, column string) string {
+	hints := interactiveKeyHints(user, includeReadme)
+	trimmedWord := strings.TrimSpace(word)
+	if trimmedWord != "" {
+		for _, hint := range hints {
+			if trimmedWord == hint {
+				if key := footerHintKey(hint); key != "" {
+					return "trigger(" + key + ")"
+				}
+			}
+		}
+	}
+
+	col, err := strconv.Atoi(strings.TrimSpace(column))
+	if err != nil || col <= 0 {
+		return ""
+	}
+	start := 1
+	for _, hint := range hints {
+		end := start + len(hint) - 1
+		if col >= start && col <= end {
+			if key := footerHintKey(hint); key != "" {
+				return "trigger(" + key + ")"
+			}
+		}
+		start = end + 2 // single space separator
+	}
+	return ""
 }
 
 func loadReposForCycle(user, affiliations string) ([]Repo, error) {

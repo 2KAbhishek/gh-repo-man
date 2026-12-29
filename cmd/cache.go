@@ -13,9 +13,15 @@ import (
 const DefaultCacheDir = "~/.cache/gh-repo-man"
 
 func GetCacheDir() (string, error) {
-	cacheDir, err := expandPath(DefaultCacheDir)
-	if err != nil {
-		return "", fmt.Errorf("failed to expand cache directory path: %w", err)
+	var cacheDir string
+	if xdg := strings.TrimSpace(os.Getenv("XDG_CACHE_HOME")); xdg != "" {
+		cacheDir = filepath.Join(xdg, "gh-repo-man")
+	} else {
+		var err error
+		cacheDir, err = expandPath(DefaultCacheDir)
+		if err != nil {
+			return "", fmt.Errorf("failed to expand cache directory path: %w", err)
+		}
 	}
 
 	if err := os.MkdirAll(cacheDir, 0o750); err != nil {
