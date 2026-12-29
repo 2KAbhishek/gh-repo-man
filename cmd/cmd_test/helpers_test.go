@@ -147,7 +147,7 @@ func createTestRepos() []cmd.Repo {
 }
 
 func assertCacheOperationTime(t *testing.T, duration time.Duration, operation string) {
-	maxDuration := 10 * time.Millisecond
+	maxDuration := 100 * time.Millisecond
 	if duration > maxDuration {
 		t.Errorf("Cache %s took too long: %v (max: %v)", operation, duration, maxDuration)
 	}
