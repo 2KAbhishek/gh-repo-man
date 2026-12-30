@@ -172,12 +172,12 @@ func formatFilterLabel(value, emptyLabel string) string {
 func BuildInteractiveStateHeader(user string, state InteractiveState) string {
 	var stateParts []string
 	if user == "" {
-		stateParts = append(stateParts, formatScopeLabel(state.Affiliations))
+		stateParts = append(stateParts, "󰉋 "+formatScopeLabel(state.Affiliations))
 	}
 	stateParts = append(stateParts,
-		formatFilterLabel(state.SortBy, labelUpdated),
-		"l:"+formatFilterLabel(state.Language, labelAll),
-		"t:"+formatFilterLabel(state.RepoType, labelAll),
+		"󰒺 "+formatFilterLabel(state.SortBy, labelUpdated),
+		"󰅩 "+formatFilterLabel(state.Language, labelAll),
+		"󰈙 "+formatFilterLabel(state.RepoType, labelAll),
 	)
 	return strings.Join(stateParts, " · ")
 }
@@ -193,30 +193,48 @@ func interactiveKeyHints(user string, includeReadme bool) []string {
 	return keys
 }
 
-// BuildInteractiveFooter returns the keybind hint line for fzf --footer (0.77+).
+// BuildInteractiveFooter returns the 2-line Nerd Font keybind hint block for fzf --footer (0.77+).
 func BuildInteractiveFooter(user string, includeReadme bool) string {
-	return strings.Join(interactiveKeyHints(user, includeReadme), " ")
+	line1 := []string{"^s 󰒺 sort", "^l 󰅩 lang", "^x 󰈙 type"}
+	if user == "" {
+		line1 = append([]string{"^o 󰉋 scope"}, line1...)
+	}
+	line2 := []string{"^r 󰑓 reload"}
+	if includeReadme {
+		line2 = append(line2, "^v  readme")
+	}
+	line2 = append(line2, "󰌒  multi", "󰌑  open")
+	return strings.Join(line1, " · ") + "\n" + strings.Join(line2, " · ")
 }
 
 // BuildInteractiveHeader returns a compact fzf header with active state first and Ctrl shown once.
 func BuildInteractiveHeader(user string, state InteractiveState) string {
 	keys := interactiveKeyHints(user, false)
-	return BuildInteractiveStateHeader(user, state) + " | Ctrl: " + strings.Join(keys, " ")
+	var stateParts []string
+	if user == "" {
+		stateParts = append(stateParts, formatScopeLabel(state.Affiliations))
+	}
+	stateParts = append(stateParts,
+		formatFilterLabel(state.SortBy, labelUpdated),
+		"l:"+formatFilterLabel(state.Language, labelAll),
+		"t:"+formatFilterLabel(state.RepoType, labelAll),
+	)
+	return strings.Join(stateParts, " · ") + " | Ctrl: " + strings.Join(keys, " ")
 }
 
 func footerHintKey(hint string) string {
 	switch hint {
-	case "o:scope":
+	case "o:scope", "^o", "󰉋", "scope":
 		return "ctrl-o"
-	case "s:sort":
+	case "s:sort", "^s", "󰒺", "sort":
 		return "ctrl-s"
-	case "l:lang":
+	case "l:lang", "^l", "󰅩", "lang":
 		return "ctrl-l"
-	case "x:type":
+	case "x:type", "^x", "󰈙", "type":
 		return "ctrl-x"
-	case "r:reload":
+	case "r:reload", "^r", "󰑓", "reload":
 		return "ctrl-r"
-	case "v:readme":
+	case "v:readme", "^v", "", "readme":
 		return "ctrl-v"
 	default:
 		return ""
@@ -228,12 +246,14 @@ func ResolveClickFooterAction(user string, includeReadme bool, word, column stri
 	hints := interactiveKeyHints(user, includeReadme)
 	trimmedWord := strings.TrimSpace(word)
 	if trimmedWord != "" {
-		for _, hint := range hints {
-			if trimmedWord == hint {
-				if key := footerHintKey(hint); key != "" {
-					return "trigger(" + key + ")"
-				}
+		if key := footerHintKey(trimmedWord); key != "" {
+			if user != "" && key == "ctrl-o" {
+				return ""
 			}
+			if !includeReadme && key == "ctrl-v" {
+				return ""
+			}
+			return "trigger(" + key + ")"
 		}
 	}
 

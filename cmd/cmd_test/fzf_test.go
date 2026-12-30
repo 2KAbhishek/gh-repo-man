@@ -103,20 +103,20 @@ func TestHasFzfColorConfig(t *testing.T) {
 func TestBuildInteractiveStateHeaderAndFooter(t *testing.T) {
 	state := cmd.InteractiveState{Affiliations: "owner", SortBy: "updated", Language: "", RepoType: ""}
 
-	if got, want := cmd.BuildInteractiveStateHeader("", state), "owner · updated · l:all · t:all"; got != want {
+	if got, want := cmd.BuildInteractiveStateHeader("", state), "󰉋 owner · 󰒺 updated · 󰅩 all · 󰈙 all"; got != want {
 		t.Errorf("BuildInteractiveStateHeader(current) = %q, want %q", got, want)
 	}
-	if got, want := cmd.BuildInteractiveStateHeader("torvalds", cmd.InteractiveState{SortBy: "stars", Language: "C", RepoType: "private"}), "stars · l:C · t:private"; got != want {
+	if got, want := cmd.BuildInteractiveStateHeader("torvalds", cmd.InteractiveState{SortBy: "stars", Language: "C", RepoType: "private"}), "󰒺 stars · 󰅩 C · 󰈙 private"; got != want {
 		t.Errorf("BuildInteractiveStateHeader(other) = %q, want %q", got, want)
 	}
 
-	if got, want := cmd.BuildInteractiveFooter("", true), "o:scope s:sort l:lang x:type r:reload v:readme"; got != want {
+	if got, want := cmd.BuildInteractiveFooter("", true), "^o 󰉋 scope · ^s 󰒺 sort · ^l 󰅩 lang · ^x 󰈙 type\n^r 󰑓 reload · ^v  readme · 󰌒  multi · 󰌑  open"; got != want {
 		t.Errorf("BuildInteractiveFooter(current, readme) = %q, want %q", got, want)
 	}
-	if got, want := cmd.BuildInteractiveFooter("", false), "o:scope s:sort l:lang x:type r:reload"; got != want {
+	if got, want := cmd.BuildInteractiveFooter("", false), "^o 󰉋 scope · ^s 󰒺 sort · ^l 󰅩 lang · ^x 󰈙 type\n^r 󰑓 reload · 󰌒  multi · 󰌑  open"; got != want {
 		t.Errorf("BuildInteractiveFooter(current, no readme) = %q, want %q", got, want)
 	}
-	if got, want := cmd.BuildInteractiveFooter("torvalds", true), "s:sort l:lang x:type r:reload v:readme"; got != want {
+	if got, want := cmd.BuildInteractiveFooter("torvalds", true), "^s 󰒺 sort · ^l 󰅩 lang · ^x 󰈙 type\n^r 󰑓 reload · ^v  readme · 󰌒  multi · 󰌑  open"; got != want {
 		t.Errorf("BuildInteractiveFooter(other, readme) = %q, want %q", got, want)
 	}
 }
@@ -172,11 +172,13 @@ func TestBuildFzfArgs(t *testing.T) {
 			"--multi",
 			"--highlight-line",
 			"--color=hl:reverse,hl+:bold:reverse,selected-hl:reverse",
+			"--list-border=rounded",
+			"--preview-window=right:55%:wrap:border-rounded",
 			"--ghost=Filter repositories...",
 			"--track",
 			"--id-nth=1",
-			"--header\nowner · updated · l:all · t:all",
-			"--footer\no:scope s:sort l:lang x:type r:reload v:readme",
+			"--header\n󰉋 owner · 󰒺 updated · 󰅩 all · 󰈙 all",
+			"--footer\n^o 󰉋 scope · ^s 󰒺 sort · ^l 󰅩 lang · ^x 󰈙 type\n^r 󰑓 reload · ^v  readme · 󰌒  multi · 󰌑  open",
 			"--footer-border=inline",
 			"--preview-label=  Metadata ",
 			"focus:bg-transform-preview-label:",
@@ -185,7 +187,7 @@ func TestBuildFzfArgs(t *testing.T) {
 			"--readme-hint",
 			"--preview2\n",
 			"--readme",
-			"--preview2-window=35%:wrap:border-top",
+			"--preview2-window=35%:wrap:border-rounded",
 			"--preview2-label= 󰈙 README ",
 			"ctrl-v:toggle-preview2",
 			"ctrl-r:reload-sync(",
@@ -418,7 +420,7 @@ func TestListCmdClickFooterAndSplitFlags(t *testing.T) {
 	if !strings.HasPrefix(out, "reload-sync(") {
 		t.Errorf("expected reload-sync prefix, got %q", out)
 	}
-	if !strings.Contains(out, "change-header(owner · stars · l:all · t:all)") {
+	if !strings.Contains(out, "change-header(󰉋 owner · 󰒺 stars · 󰅩 all · 󰈙 all)") {
 		t.Errorf("expected state-only change-header, got %q", out)
 	}
 	if strings.Contains(out, "| Ctrl:") {

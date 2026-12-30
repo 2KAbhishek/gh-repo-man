@@ -559,7 +559,8 @@ const (
 	fzfReadmeLabelIcon  = "󰈙"
 	fzfPreviewLabel     = " " + fzfPreviewLabelIcon + " Metadata "
 	fzfPreview2Label    = " " + fzfReadmeLabelIcon + " README "
-	fzfPreview2Window   = "35%:wrap:border-top"
+	fzfPreviewWindow    = "right:55%:wrap:border-rounded"
+	fzfPreview2Window   = "35%:wrap:border-rounded"
 	fzfGhostText        = "Filter repositories..."
 	fzfDefaultColors    = "hl:reverse,hl+:bold:reverse,selected-hl:reverse"
 	fzfLegacyColors     = "hl:reverse,hl+:bold:reverse"
@@ -723,6 +724,8 @@ func BuildFzfArgs(user string, state InteractiveState, stateFile string, caps Fz
 	if caps.Enhanced {
 		args = append(args,
 			"--highlight-line",
+			"--list-border=rounded",
+			"--preview-window="+fzfPreviewWindow,
 			"--ghost="+fzfGhostText,
 			"--track", "--id-nth=1",
 			"--preview-label="+fzfPreviewLabel,
