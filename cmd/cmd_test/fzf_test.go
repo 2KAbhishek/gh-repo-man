@@ -110,13 +110,13 @@ func TestBuildInteractiveStateHeaderAndFooter(t *testing.T) {
 		t.Errorf("BuildInteractiveStateHeader(other) = %q, want %q", got, want)
 	}
 
-	if got, want := cmd.BuildInteractiveFooter("", true), "^o 󰉋 scope · ^s 󰒺 sort · ^l 󰅩 lang · ^x 󰈙 type\n^r 󰑓 reload · ^v  readme · 󰌒  multi · 󰌑  open"; got != want {
+	if got, want := cmd.BuildInteractiveFooter("", true), "^o 󰉋 scope  · ^s 󰒺 sort   · ^l 󰅩 lang · ^x 󰈙 type\n^r 󰑓 reload · ^v  readme · 󰌒  multi · 󰌑  open"; got != want {
 		t.Errorf("BuildInteractiveFooter(current, readme) = %q, want %q", got, want)
 	}
-	if got, want := cmd.BuildInteractiveFooter("", false), "^o 󰉋 scope · ^s 󰒺 sort · ^l 󰅩 lang · ^x 󰈙 type\n^r 󰑓 reload · 󰌒  multi · 󰌑  open"; got != want {
+	if got, want := cmd.BuildInteractiveFooter("", false), "^o 󰉋 scope  · ^s 󰒺 sort   · ^l 󰅩 lang · ^x 󰈙 type\n^r 󰑓 reload · 󰌒  multi · 󰌑  open"; got != want {
 		t.Errorf("BuildInteractiveFooter(current, no readme) = %q, want %q", got, want)
 	}
-	if got, want := cmd.BuildInteractiveFooter("torvalds", true), "^s 󰒺 sort · ^l 󰅩 lang · ^x 󰈙 type\n^r 󰑓 reload · ^v  readme · 󰌒  multi · 󰌑  open"; got != want {
+	if got, want := cmd.BuildInteractiveFooter("torvalds", true), "^s 󰒺 sort   · ^l 󰅩 lang   · ^x 󰈙 type\n^r 󰑓 reload · ^v  readme · 󰌒  multi · 󰌑  open"; got != want {
 		t.Errorf("BuildInteractiveFooter(other, readme) = %q, want %q", got, want)
 	}
 }
@@ -178,7 +178,7 @@ func TestBuildFzfArgs(t *testing.T) {
 			"--track",
 			"--id-nth=1",
 			"--header\n󰉋 owner · 󰒺 updated · 󰅩 all · 󰈙 all",
-			"--footer\n^o 󰉋 scope · ^s 󰒺 sort · ^l 󰅩 lang · ^x 󰈙 type\n^r 󰑓 reload · ^v  readme · 󰌒  multi · 󰌑  open",
+			"--footer\n^o 󰉋 scope  · ^s 󰒺 sort   · ^l 󰅩 lang · ^x 󰈙 type\n^r 󰑓 reload · ^v  readme · 󰌒  multi · 󰌑  open",
 			"--footer-border=inline",
 			"--preview-label=  Metadata ",
 			"focus:bg-transform-preview-label:",

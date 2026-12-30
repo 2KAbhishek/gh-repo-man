@@ -195,11 +195,13 @@ func interactiveKeyHints(user string, includeReadme bool) []string {
 
 // BuildInteractiveFooter returns the 2-line Nerd Font keybind hint block for fzf --footer (0.77+).
 func BuildInteractiveFooter(user string, includeReadme bool) string {
-	line1 := []string{"^s 󰒺 sort", "^l 󰅩 lang", "^x 󰈙 type"}
+	var line1, line2 []string
 	if user == "" {
-		line1 = append([]string{"^o 󰉋 scope"}, line1...)
+		line1 = []string{"^o 󰉋 scope ", "^s 󰒺 sort  ", "^l 󰅩 lang", "^x 󰈙 type"}
+	} else {
+		line1 = []string{"^s 󰒺 sort  ", "^l 󰅩 lang  ", "^x 󰈙 type"}
 	}
-	line2 := []string{"^r 󰑓 reload"}
+	line2 = []string{"^r 󰑓 reload"}
 	if includeReadme {
 		line2 = append(line2, "^v  readme")
 	}
