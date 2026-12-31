@@ -36,6 +36,7 @@ var (
 	previewUser         string
 	previewAffiliations string
 	previewStateFile    string
+	previewReadme       bool
 	listUser            string
 	listAffiliations    string
 	listStateFile       string
@@ -44,6 +45,10 @@ var (
 	listToggleAction    bool
 	listCycle           string
 	listCycleAction     string
+	listReloadSync      bool
+	listSplitFooter     bool
+	listClickFooter     bool
+	listReadmeHint      bool
 )
 
 var rootCmd = &cobra.Command{
@@ -76,13 +81,26 @@ var PreviewCmd = &cobra.Command{
 
 		repos, err := GetReposForAffiliations(targetUser, state.Affiliations)
 		if err != nil {
+			if previewReadme {
+				fmt.Println("README unavailable right now.")
+				return
+			}
 			fmt.Println("Error fetching repos for preview:", err)
 			return
 		}
 
 		targetRepo := FindRepoByName(repos, repoName)
 		if targetRepo == nil {
+			if previewReadme {
+				fmt.Printf("No README found for %s.\n", repoName)
+				return
+			}
 			fmt.Printf("Repository %s not found.\n", repoName)
+			return
+		}
+
+		if previewReadme {
+			fmt.Print(RenderReadmePreview(targetRepo.FullName()))
 			return
 		}
 
@@ -96,6 +114,14 @@ var ListCmd = &cobra.Command{
 	Hidden: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		targetUser := resolveFlagValue(listUser, User)
+		if listClickFooter {
+			action := ResolveClickFooterAction(targetUser, listReadmeHint, os.Getenv("FZF_CLICK_FOOTER_WORD"), os.Getenv("FZF_CLICK_FOOTER_COLUMN"))
+			if action != "" {
+				fmt.Print(action)
+			}
+			return nil
+		}
+
 		state := resolveInteractiveState(listStateFile, listAffiliations)
 
 		actionField := resolveCycleField(listCycleAction, listToggleAction)
@@ -117,7 +143,11 @@ var ListCmd = &cobra.Command{
 				language:     nextState.Language,
 				repoType:     nextState.RepoType,
 			})
-			fmt.Printf("reload(%s)+change-header(%s)", reloadCmd, BuildInteractiveHeader(targetUser, nextState))
+			header := BuildInteractiveHeader(targetUser, nextState)
+			if listSplitFooter {
+				header = BuildInteractiveStateHeader(targetUser, nextState)
+			}
+			fmt.Printf("%s(%s)+change-header(%s)", reloadActionName(listReloadSync), reloadCmd, header)
 			return nil
 		}
 
@@ -262,6 +292,7 @@ func init() {
 	PreviewCmd.Flags().StringVarP(&configPath, flagConfig, "c", DefaultConfigPath, "Path to configuration file.")
 	PreviewCmd.Flags().StringVar(&previewAffiliations, flagAffiliations, "", "Repository affiliations to search for preview")
 	PreviewCmd.Flags().StringVar(&previewStateFile, "state-file", "", "Internal path to active affiliation state file")
+	PreviewCmd.Flags().BoolVar(&previewReadme, "readme", false, "Render the repository README instead of metadata")
 	rootCmd.AddCommand(PreviewCmd)
 
 	ListCmd.Flags().StringVar(&listUser, "user", "", "The user whose repositories to list")
@@ -276,6 +307,10 @@ func init() {
 	ListCmd.Flags().BoolVar(&listToggleAction, "toggle-action", false, "Toggle state and emit fzf actions to reload and update header")
 	ListCmd.Flags().StringVar(&listCycle, "cycle", "", "Cycle interactive field (scope, sort, language, type) before listing")
 	ListCmd.Flags().StringVar(&listCycleAction, "cycle-action", "", "Cycle interactive field and emit fzf actions to reload and update header")
+	ListCmd.Flags().BoolVar(&listReloadSync, "reload-sync", false, "Emit reload-sync instead of reload in cycle actions")
+	ListCmd.Flags().BoolVar(&listSplitFooter, "split-footer", false, "Emit state-only header in cycle actions (when footer is separate)")
+	ListCmd.Flags().BoolVar(&listClickFooter, "click-footer", false, "Resolve an fzf click-footer event into a trigger action")
+	ListCmd.Flags().BoolVar(&listReadmeHint, "readme-hint", false, "Include v:readme shortcut when resolving click-footer events")
 	rootCmd.AddCommand(ListCmd)
 }
 
@@ -387,9 +422,20 @@ func quoteArgIfNeeded(arg string) string {
 }
 
 func buildPreviewCommand(user, affiliations, stateFile string) string {
+	return buildPreviewCommandWithOptions(user, affiliations, stateFile, false)
+}
+
+func buildPreview2Command(user, affiliations, stateFile string) string {
+	return buildPreviewCommandWithOptions(user, affiliations, stateFile, true)
+}
+
+func buildPreviewCommandWithOptions(user, affiliations, stateFile string, readme bool) string {
 	cmdInvocation := GetCommandInvocation()
 	var parts []string
 	parts = append(parts, cmdInvocation, "preview", "{}")
+	if readme {
+		parts = append(parts, "--readme")
+	}
 	if configPath != "" && configPath != DefaultConfigPath {
 		parts = append(parts, "--config", quoteArgIfNeeded(configPath))
 	}
@@ -404,6 +450,17 @@ func buildPreviewCommand(user, affiliations, stateFile string) string {
 	return strings.Join(parts, " ")
 }
 
+func buildClickFooterCommand(user string, includeReadme bool) string {
+	parts := []string{GetCommandInvocation(), "list", "--click-footer"}
+	if user != "" {
+		parts = append(parts, "--user", user)
+	}
+	if includeReadme {
+		parts = append(parts, "--readme-hint")
+	}
+	return strings.Join(parts, " ")
+}
+
 type reloadOptions struct {
 	user         string
 	affiliations string
@@ -414,6 +471,15 @@ type reloadOptions struct {
 	refresh      bool
 	cycleField   string
 	cycleAction  string
+	reloadSync   bool
+	splitFooter  bool
+}
+
+func reloadActionName(useReloadSync bool) string {
+	if useReloadSync {
+		return "reload-sync"
+	}
+	return "reload"
 }
 
 func BuildReloadCommand(user string) string {
@@ -440,18 +506,7 @@ func buildReloadCommandWithOptions(opts reloadOptions) string {
 		// State file is the single source of truth for affiliations, sort, language, and type.
 		parts = append(parts, "--state-file", quoteArgIfNeeded(opts.stateFile))
 	} else {
-		if opts.affiliations != "" && opts.affiliations != DefaultAffiliations {
-			parts = append(parts, "--affiliations", opts.affiliations)
-		}
-		if opts.repoType != "" {
-			parts = append(parts, "--type", quoteArgIfNeeded(opts.repoType))
-		}
-		if opts.language != "" {
-			parts = append(parts, "--language", quoteArgIfNeeded(opts.language))
-		}
-		if opts.sortBy != "" {
-			parts = append(parts, "--sort", quoteArgIfNeeded(opts.sortBy))
-		}
+		appendReloadFilterArgs(&parts, opts)
 	}
 	if opts.refresh {
 		parts = append(parts, "--refresh")
@@ -461,8 +516,29 @@ func buildReloadCommandWithOptions(opts reloadOptions) string {
 	}
 	if opts.cycleAction != "" {
 		parts = append(parts, "--cycle-action", opts.cycleAction)
+		if opts.reloadSync {
+			parts = append(parts, "--reload-sync")
+		}
+		if opts.splitFooter {
+			parts = append(parts, "--split-footer")
+		}
 	}
 	return strings.Join(parts, " ")
+}
+
+func appendReloadFilterArgs(parts *[]string, opts reloadOptions) {
+	if opts.affiliations != "" && opts.affiliations != DefaultAffiliations {
+		*parts = append(*parts, "--affiliations", opts.affiliations)
+	}
+	if opts.repoType != "" {
+		*parts = append(*parts, "--type", quoteArgIfNeeded(opts.repoType))
+	}
+	if opts.language != "" {
+		*parts = append(*parts, "--language", quoteArgIfNeeded(opts.language))
+	}
+	if opts.sortBy != "" {
+		*parts = append(*parts, "--sort", quoteArgIfNeeded(opts.sortBy))
+	}
 }
 
 // BuildFzfHeader returns the fzf header text showing scope toggle shortcut.
@@ -476,22 +552,57 @@ func BuildFzfHeader(user, affiliations string) string {
 const (
 	minFzfTransformMajor = 0
 	minFzfTransformMinor = 45
+	minFzfEnhancedMajor  = 0
+	minFzfEnhancedMinor  = 77
+
+	fzfPreviewLabelIcon = ""
+	fzfReadmeLabelIcon  = "󰈙"
+	fzfPreviewLabel     = " " + fzfPreviewLabelIcon + " Metadata "
+	fzfPreview2Label    = " " + fzfReadmeLabelIcon + " README "
+	fzfPreviewWindow    = "right:55%:wrap:border-rounded"
+	fzfPreview2Window   = "35%:wrap:border-rounded"
+	fzfGhostText        = "Filter repositories..."
+	fzfDefaultColors    = "hl:reverse,hl+:bold:reverse,selected-hl:reverse"
+	fzfLegacyColors     = "hl:reverse,hl+:bold:reverse"
 )
 
-func supportsFzfTransform() bool {
-	out, err := exec.Command("fzf", "--version").Output()
-	if err != nil {
-		return false
-	}
-	return isFzfVersionAtLeast(string(out))
+// FzfCapabilities captures the two-tier fzf feature gates detected from `fzf --version`.
+type FzfCapabilities struct {
+	Transform bool // 0.45+ (transform)
+	Enhanced  bool // 0.77+ (all new interactive/preview enhancements)
 }
 
-func isFzfVersionAtLeast(versionOutput string) bool {
+func fzfVersionOutput() string {
+	out, err := exec.Command("fzf", "--version").Output()
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
+// DetectFzfCapabilities evaluates the two-tier feature gates from `fzf --version` output.
+func DetectFzfCapabilities(versionOutput string) FzfCapabilities {
+	return FzfCapabilities{
+		Transform: isFzfVersionAtLeast(versionOutput, minFzfTransformMajor, minFzfTransformMinor),
+		Enhanced:  isFzfVersionAtLeast(versionOutput, minFzfEnhancedMajor, minFzfEnhancedMinor),
+	}
+}
+
+func SupportsFzfTransform() bool {
+	return isFzfVersionAtLeast(fzfVersionOutput(), minFzfTransformMajor, minFzfTransformMinor)
+}
+
+// IsFzfVersionAtLeast reports whether fzf --version output is at least minMajor.minMinor.
+func IsFzfVersionAtLeast(versionOutput string, minMajor, minMinor int) bool {
+	return isFzfVersionAtLeast(versionOutput, minMajor, minMinor)
+}
+
+func isFzfVersionAtLeast(versionOutput string, minMajor, minMinor int) bool {
 	fields := strings.Fields(strings.TrimSpace(versionOutput))
 	if len(fields) == 0 {
 		return false
 	}
-	parts := strings.Split(fields[0], ".")
+	parts := strings.Split(strings.TrimPrefix(fields[0], "v"), ".")
 	if len(parts) < 2 {
 		return false
 	}
@@ -503,10 +614,41 @@ func isFzfVersionAtLeast(versionOutput string) bool {
 	if err != nil {
 		return false
 	}
-	if major != minFzfTransformMajor {
-		return major > minFzfTransformMajor
+	if major != minMajor {
+		return major > minMajor
 	}
-	return minor >= minFzfTransformMinor
+	return minor >= minMinor
+}
+
+// HasFzfColorConfig reports whether FZF_DEFAULT_OPTS or FZF_DEFAULT_OPTS_FILE configures --color.
+func HasFzfColorConfig(defaultOpts, defaultOptsFile string) bool {
+	if strings.Contains(defaultOpts, "--color") {
+		return true
+	}
+	if defaultOptsFile == "" {
+		return false
+	}
+	data, err := os.ReadFile(defaultOptsFile)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.Contains(trimmed, "--color") {
+			return true
+		}
+	}
+	return false
+}
+
+func defaultFzfColorArg(caps FzfCapabilities) string {
+	if caps.Enhanced {
+		return "--color=" + fzfDefaultColors
+	}
+	return "--color=" + fzfLegacyColors
 }
 
 type keyCycleBinding struct {
@@ -516,6 +658,13 @@ type keyCycleBinding struct {
 
 // BuildInteractiveBindings returns fzf --bind arguments for interactive scope, sort, language, and type toggles.
 func BuildInteractiveBindings(user, stateFile string, state InteractiveState, useTransform bool) []string {
+	return BuildInteractiveBindingsWithCapabilities(user, stateFile, state, FzfCapabilities{
+		Transform: useTransform,
+	})
+}
+
+// BuildInteractiveBindingsWithCapabilities returns interactive toggle bindings respecting fzf feature gates.
+func BuildInteractiveBindingsWithCapabilities(user, stateFile string, state InteractiveState, caps FzfCapabilities) []string {
 	var bindings []keyCycleBinding
 	if user == "" {
 		bindings = append(bindings, keyCycleBinding{key: "ctrl-o", field: CycleFieldScope})
@@ -526,27 +675,31 @@ func BuildInteractiveBindings(user, stateFile string, state InteractiveState, us
 		keyCycleBinding{key: "ctrl-x", field: CycleFieldType},
 	)
 
+	reloadAction := reloadActionName(caps.Enhanced)
 	args := make([]string, 0, len(bindings)*2)
 	for _, b := range bindings {
 		opts := reloadOptions{
 			user:         user,
 			affiliations: state.Affiliations,
 			stateFile:    stateFile,
+			reloadSync:   caps.Enhanced,
+			splitFooter:  caps.Enhanced,
 		}
 		var action string
-		if useTransform {
+		if caps.Transform {
 			opts.cycleAction = b.field
 			action = "transform(" + buildReloadCommandWithOptions(opts) + ")"
 		} else {
 			opts.cycleField = b.field
-			action = "reload(" + buildReloadCommandWithOptions(opts) + ")"
+			action = reloadAction + "(" + buildReloadCommandWithOptions(opts) + ")"
 		}
 		args = append(args, "--bind", b.key+":"+action)
 	}
 	return args
 }
 
-func runFzfSelection(repoNames []string, user string, state InteractiveState, stateFile string) ([]string, error) {
+// BuildFzfArgs constructs fzf CLI arguments using detected feature capabilities and color configuration.
+func BuildFzfArgs(user string, state InteractiveState, stateFile string, caps FzfCapabilities, hasColorConfig bool) []string {
 	previewCmd := buildPreviewCommand(user, state.Affiliations, stateFile)
 	reloadCmd := buildReloadCommandWithOptions(reloadOptions{
 		user:         user,
@@ -557,20 +710,72 @@ func runFzfSelection(repoNames []string, user string, state InteractiveState, st
 		repoType:     state.RepoType,
 		refresh:      stateFile != "",
 	})
+
+	args := []string{
+		"--multi",
+		"--preview", previewCmd,
+		"--bind", "ctrl-r:" + reloadActionName(caps.Enhanced) + "(" + reloadCmd + ")",
+	}
+
+	if !hasColorConfig {
+		args = append(args, defaultFzfColorArg(caps))
+	}
+
+	if caps.Enhanced {
+		args = append(args,
+			"--highlight-line",
+			"--list-border=rounded",
+			"--preview-window="+fzfPreviewWindow,
+			"--ghost="+fzfGhostText,
+			"--track", "--id-nth=1",
+			"--preview-label="+fzfPreviewLabel,
+			"--bind", fmt.Sprintf(`focus:bg-transform-preview-label:printf " %s %%s \n" {}`, fzfPreviewLabelIcon),
+		)
+	}
+
+	args = append(args, buildFzfHeaderFooterArgs(user, state, stateFile, caps)...)
+
+	if caps.Enhanced {
+		args = append(args, buildFzfPreview2Args(user, state, stateFile)...)
+	}
+
+	if stateFile != "" {
+		args = append(args, BuildInteractiveBindingsWithCapabilities(user, stateFile, state, caps)...)
+	}
+
+	return args
+}
+
+func buildFzfHeaderFooterArgs(user string, state InteractiveState, stateFile string, caps FzfCapabilities) []string {
+	if caps.Enhanced && stateFile != "" {
+		return []string{
+			"--header", BuildInteractiveStateHeader(user, state),
+			"--footer", BuildInteractiveFooter(user, true),
+			"--footer-border=inline",
+			"--bind", "click-footer:transform:" + buildClickFooterCommand(user, true),
+		}
+	}
+
 	header := BuildFzfHeader(user, state.Affiliations)
 	if stateFile != "" {
 		header = BuildInteractiveHeader(user, state)
 	}
-	fzfArgs := []string{
-		"--multi",
-		"--preview", previewCmd,
-		"--bind", "ctrl-r:reload(" + reloadCmd + ")",
-		"--header", header,
-	}
+	return []string{"--header", header}
+}
 
-	if stateFile != "" {
-		fzfArgs = append(fzfArgs, BuildInteractiveBindings(user, stateFile, state, supportsFzfTransform())...)
+func buildFzfPreview2Args(user string, state InteractiveState, stateFile string) []string {
+	return []string{
+		"--preview2", buildPreview2Command(user, state.Affiliations, stateFile),
+		"--preview2-window=" + fzfPreview2Window,
+		"--preview2-label=" + fzfPreview2Label,
+		"--bind", "ctrl-v:toggle-preview2",
 	}
+}
+
+func runFzfSelection(repoNames []string, user string, state InteractiveState, stateFile string) ([]string, error) {
+	caps := DetectFzfCapabilities(fzfVersionOutput())
+	hasColor := HasFzfColorConfig(os.Getenv("FZF_DEFAULT_OPTS"), os.Getenv("FZF_DEFAULT_OPTS_FILE"))
+	fzfArgs := BuildFzfArgs(user, state, stateFile, caps, hasColor)
 
 	fzfCmd := exec.Command("fzf", fzfArgs...)
 	fzfCmd.Stdin = strings.NewReader(strings.Join(repoNames, "\n"))

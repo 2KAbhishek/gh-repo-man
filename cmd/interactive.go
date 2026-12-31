@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -167,13 +168,53 @@ func formatFilterLabel(value, emptyLabel string) string {
 	return value
 }
 
-// BuildInteractiveHeader returns a compact fzf header with active state first and Ctrl shown once.
-func BuildInteractiveHeader(user string, state InteractiveState) string {
+// BuildInteractiveStateHeader returns only the active filter and sort state for use with a separate footer.
+func BuildInteractiveStateHeader(user string, state InteractiveState) string {
 	var stateParts []string
+	if user == "" {
+		stateParts = append(stateParts, "󰉋 "+formatScopeLabel(state.Affiliations))
+	}
+	stateParts = append(stateParts,
+		"󰒺 "+formatFilterLabel(state.SortBy, labelUpdated),
+		"󰅩 "+formatFilterLabel(state.Language, labelAll),
+		"󰈙 "+formatFilterLabel(state.RepoType, labelAll),
+	)
+	return strings.Join(stateParts, " · ")
+}
+
+func interactiveKeyHints(user string, includeReadme bool) []string {
 	keys := []string{"s:sort", "l:lang", "x:type", "r:reload"}
 	if user == "" {
-		stateParts = append(stateParts, formatScopeLabel(state.Affiliations))
 		keys = append([]string{"o:scope"}, keys...)
+	}
+	if includeReadme {
+		keys = append(keys, "v:readme")
+	}
+	return keys
+}
+
+// BuildInteractiveFooter returns the 2-line Nerd Font keybind hint block for fzf --footer (0.77+).
+func BuildInteractiveFooter(user string, includeReadme bool) string {
+	var line1, line2 []string
+	if user == "" {
+		line1 = []string{"^o 󰉋 scope ", "^s 󰒺 sort  ", "^l 󰅩 lang", "^x 󰈙 type"}
+	} else {
+		line1 = []string{"^s 󰒺 sort  ", "^l 󰅩 lang  ", "^x 󰈙 type"}
+	}
+	line2 = []string{"^r 󰑓 reload"}
+	if includeReadme {
+		line2 = append(line2, "^v  readme")
+	}
+	line2 = append(line2, "󰌒  multi", "󰌑  open")
+	return strings.Join(line1, " · ") + "\n" + strings.Join(line2, " · ")
+}
+
+// BuildInteractiveHeader returns a compact fzf header with active state first and Ctrl shown once.
+func BuildInteractiveHeader(user string, state InteractiveState) string {
+	keys := interactiveKeyHints(user, false)
+	var stateParts []string
+	if user == "" {
+		stateParts = append(stateParts, formatScopeLabel(state.Affiliations))
 	}
 	stateParts = append(stateParts,
 		formatFilterLabel(state.SortBy, labelUpdated),
@@ -181,6 +222,58 @@ func BuildInteractiveHeader(user string, state InteractiveState) string {
 		"t:"+formatFilterLabel(state.RepoType, labelAll),
 	)
 	return strings.Join(stateParts, " · ") + " | Ctrl: " + strings.Join(keys, " ")
+}
+
+func footerHintKey(hint string) string {
+	switch hint {
+	case "o:scope", "^o", "󰉋", "scope":
+		return "ctrl-o"
+	case "s:sort", "^s", "󰒺", "sort":
+		return "ctrl-s"
+	case "l:lang", "^l", "󰅩", "lang":
+		return "ctrl-l"
+	case "x:type", "^x", "󰈙", "type":
+		return "ctrl-x"
+	case "r:reload", "^r", "󰑓", "reload":
+		return "ctrl-r"
+	case "v:readme", "^v", "", "readme":
+		return "ctrl-v"
+	default:
+		return ""
+	}
+}
+
+// ResolveClickFooterAction maps an fzf click-footer word or 1-based column to a trigger(...) action.
+func ResolveClickFooterAction(user string, includeReadme bool, word, column string) string {
+	hints := interactiveKeyHints(user, includeReadme)
+	trimmedWord := strings.TrimSpace(word)
+	if trimmedWord != "" {
+		if key := footerHintKey(trimmedWord); key != "" {
+			if user != "" && key == "ctrl-o" {
+				return ""
+			}
+			if !includeReadme && key == "ctrl-v" {
+				return ""
+			}
+			return "trigger(" + key + ")"
+		}
+	}
+
+	col, err := strconv.Atoi(strings.TrimSpace(column))
+	if err != nil || col <= 0 {
+		return ""
+	}
+	start := 1
+	for _, hint := range hints {
+		end := start + len(hint) - 1
+		if col >= start && col <= end {
+			if key := footerHintKey(hint); key != "" {
+				return "trigger(" + key + ")"
+			}
+		}
+		start = end + 2 // single space separator
+	}
+	return ""
 }
 
 func loadReposForCycle(user, affiliations string) ([]Repo, error) {

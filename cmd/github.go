@@ -412,59 +412,140 @@ func GetCurrentUsername() (string, error) {
 	return user.Login, nil
 }
 
-// GetReadme fetches README content for a repository with stale-while-revalidate caching
-func GetReadme(repoFullName string) (string, error) {
-	parts := strings.Split(repoFullName, "/")
-	if len(parts) != 2 {
-		return "", fmt.Errorf("invalid repository name format: %s", repoFullName)
-	}
-	user, repoName := parts[0], parts[1]
+// DefaultReadmePreviewTTL is the default cache TTL for interactive README previews.
+const DefaultReadmePreviewTTL = 1 * time.Hour
 
+// ResolveReadmePreviewTTL returns the configured README cache TTL, defaulting to 1 hour.
+func ResolveReadmePreviewTTL() time.Duration {
+	if strings.TrimSpace(config.Performance.Cache.Readme) == "" {
+		return DefaultReadmePreviewTTL
+	}
+	ttl, err := ParseTTL(config.Performance.Cache.Readme)
+	if err != nil {
+		return DefaultReadmePreviewTTL
+	}
+	return ttl
+}
+
+// GetReadme fetches README content for a repository with stale-while-revalidate caching.
+func GetReadme(repoFullName string) (string, error) {
 	readmeCacheTTL, err := ParseTTL(config.Performance.Cache.Readme)
 	if err != nil {
 		readmeCacheTTL = 24 * time.Hour
 	}
+	return GetReadmeWithTTL(repoFullName, readmeCacheTTL, false)
+}
 
-	cachePath, err := getReadmeCachePath(user, repoName)
-	if err == nil {
-		fresh := IsCacheValid(cachePath, readmeCacheTTL)
+// GetReadmeWithTTL fetches README content using the given cache TTL.
+// When syncRefresh is true, expired entries are refreshed synchronously (with stale fallback on error).
+func GetReadmeWithTTL(repoFullName string, ttl time.Duration, syncRefresh bool) (string, error) {
+	parts := strings.Split(repoFullName, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", fmt.Errorf("invalid repository name format: %s", repoFullName)
+	}
+	user, repoName := parts[0], parts[1]
+
+	cachePath, cacheErr := getReadmeCachePath(user, repoName)
+	if cacheErr == nil {
+		fresh := IsCacheValid(cachePath, ttl)
 		content, loadErr := LoadReadmeFromCache(user, repoName)
 		if loadErr == nil {
-			if !fresh {
-				go func(full, u, r string) {
-					cmd := ExecCommand("gh", "api", fmt.Sprintf("repos/%s/readme", full), "-H", "Accept: application/vnd.github.v3.raw")
-					out, err := cmd.Output()
-					if err == nil {
-						_ = SaveReadmeToCache(u, r, string(out))
-					}
-				}(repoFullName, user, repoName)
+			if fresh {
+				return content, nil
 			}
+			if !syncRefresh {
+				go func(full, u, r string) {
+					_, _ = fetchAndCacheReadme(full, u, r)
+				}(repoFullName, user, repoName)
+				return content, nil
+			}
+			refreshed, err := fetchAndCacheReadme(repoFullName, user, repoName)
+			if err == nil {
+				return refreshed, nil
+			}
+			// Offline or transient API error: fall back to stale cached README gracefully.
 			return content, nil
 		}
 	}
 
+	return fetchAndCacheReadme(repoFullName, user, repoName)
+}
+
+func fetchAndCacheReadme(repoFullName, user, repoName string) (string, error) {
 	cmd := ExecCommand("gh", "api", fmt.Sprintf("repos/%s/readme", repoFullName), "-H", "Accept: application/vnd.github.v3.raw")
-	out, err := cmd.Output()
+	if len(cmd.Env) == 0 {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(cmd.Env, "GH_PROMPT_DISABLED=1")
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	err := cmd.Run()
 	if err != nil {
 		if exitError, ok := err.(*exec.ExitError); ok {
-			stderr := string(exitError.Stderr)
-			if exitError.ExitCode() == 1 && (strings.Contains(stderr, "Not Found") || strings.Contains(stderr, "404")) {
-				if err := SaveReadmeToCache(user, repoName, ""); err != nil {
-					fmt.Fprintf(os.Stderr, "Warning: Failed to save empty README to cache: %v\n", err)
+			errText := strings.TrimSpace(stderr.String())
+			if strings.Contains(errText, "Not Found") || strings.Contains(errText, "404") {
+				if saveErr := SaveReadmeToCache(user, repoName, ""); saveErr != nil {
+					fmt.Fprintf(os.Stderr, "Warning: Failed to save empty README to cache: %v\n", saveErr)
 				}
 				return "", nil
 			}
-			return "", fmt.Errorf("gh api failed: %s", stderr)
+			if errText != "" {
+				return "", fmt.Errorf("gh api failed (exit %d): %s", exitError.ExitCode(), firstLine(errText))
+			}
+			return "", fmt.Errorf("gh api failed (exit %d)", exitError.ExitCode())
 		}
 		return "", fmt.Errorf("failed to execute gh api command: %w", err)
 	}
 
-	content := string(out)
-	if err := SaveReadmeToCache(user, repoName, content); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: Failed to save README to cache: %v\n", err)
+	content := stdout.String()
+	if saveErr := SaveReadmeToCache(user, repoName, content); saveErr != nil {
+		fmt.Fprintf(os.Stderr, "Warning: Failed to save README to cache: %v\n", saveErr)
 	}
 
 	return content, nil
+}
+
+func firstLine(s string) string {
+	if idx := strings.IndexByte(s, '\n'); idx >= 0 {
+		return strings.TrimSpace(s[:idx])
+	}
+	return s
+}
+
+// RenderReadmePreview returns a formatted README preview or a clean message when unavailable.
+func RenderReadmePreview(repoFullName string) string {
+	content, err := GetReadmeWithTTL(repoFullName, ResolveReadmePreviewTTL(), true)
+	if err != nil {
+		return fmt.Sprintf("README unavailable for %s.\n(%s)\n", repoFullName, strings.TrimSpace(err.Error()))
+	}
+	if strings.TrimSpace(content) == "" {
+		return fmt.Sprintf("No README found for %s.\n", repoFullName)
+	}
+	return FormatReadmeOutput(content)
+}
+
+// FormatReadmeOutput renders markdown with bat when installed, falling back to plain text.
+func FormatReadmeOutput(content string) string {
+	const maxLines = 400
+	if lines := strings.Split(content, "\n"); len(lines) > maxLines {
+		content = strings.Join(lines[:maxLines], "\n") + "\n"
+	}
+	if batPath, err := exec.LookPath("bat"); err == nil && batPath != "" {
+		cmd := exec.Command(batPath, "--language=markdown", "--color=always", "--style=plain", "--paging=never", "--line-range=:400")
+		cmd.Stdin = strings.NewReader(content)
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		if err := cmd.Run(); err == nil && out.Len() > 0 {
+			return out.String()
+		}
+	}
+	if strings.HasSuffix(content, "\n") {
+		return content
+	}
+	return content + "\n"
 }
 
 // buildRepoListArgs builds command arguments for fetching repositories
